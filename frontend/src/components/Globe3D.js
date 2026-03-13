@@ -133,22 +133,30 @@ export default function Globe3D({
       group.position.set(pos[0], pos[1], pos[2]);
       group.userData = { code, name: data.name };
 
-      // Dot
+      // Invisible hitbox sphere (larger for easier clicking)
+      const hitbox = new THREE.Mesh(
+        new THREE.SphereGeometry(0.12, 16, 16),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      hitbox.userData = { code, name: data.name, isHitbox: true };
+      group.add(hitbox);
+
+      // Visible dot
       const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.035, 16, 16),
+        new THREE.SphereGeometry(0.04, 16, 16),
         new THREE.MeshBasicMaterial({ color: "#00f3ff" })
       );
       group.add(dot);
 
       // Ring
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.045, 0.06, 32),
+        new THREE.RingGeometry(0.055, 0.07, 32),
         new THREE.MeshBasicMaterial({ color: "#00f3ff", transparent: true, opacity: 0.5, side: THREE.DoubleSide })
       );
       group.add(ring);
 
       scene.add(group);
-      markers[code] = { group, dot, ring };
+      markers[code] = { group, dot, ring, hitbox };
     });
     markersRef.current = markers;
 
@@ -189,8 +197,8 @@ export default function Globe3D({
         -((e.clientY - rect.top) / rect.height) * 2 + 1
       );
       raycasterRef.current.setFromCamera(mouse, camera);
-      const meshes = Object.values(markersRef.current).map(m => m.dot);
-      const intersects = raycasterRef.current.intersectObjects(meshes);
+      const hitboxes = Object.values(markersRef.current).map(m => m.hitbox);
+      const intersects = raycasterRef.current.intersectObjects(hitboxes);
       if (intersects.length > 0) {
         const code = intersects[0].object.parent.userData.code;
         autoRotateRef.current = false;
@@ -218,8 +226,8 @@ export default function Globe3D({
 
       // Hover detection
       raycasterRef.current.setFromCamera(mouseRef.current, camera);
-      const meshes = Object.values(markersRef.current).map(m => m.dot);
-      const intersects = raycasterRef.current.intersectObjects(meshes);
+      const hitboxes = Object.values(markersRef.current).map(m => m.hitbox);
+      const intersects = raycasterRef.current.intersectObjects(hitboxes);
       if (intersects.length > 0) {
         const obj = intersects[0].object;
         const code = obj.parent.userData.code;
