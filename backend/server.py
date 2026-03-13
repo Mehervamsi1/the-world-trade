@@ -1,74 +1,591 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException, Depends, Header
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field, ConfigDict
-from typing import List
 import uuid
-from datetime import datetime, timezone
-
+import hashlib
+import hmac
+import json
+import httpx
+from pathlib import Path
+from pydantic import BaseModel, Field
+from typing import List, Optional
+from datetime import datetime, timezone, timedelta
+from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-# MongoDB connection
 mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app without a prefix
+JWT_SECRET = os.environ.get('JWT_SECRET', 'fallback-secret')
+WORLD_NEWS_API_KEY = os.environ.get('WORLD_NEWS_API_KEY', '')
+ALPHA_VANTAGE_KEY = os.environ.get('ALPHA_VANTAGE_KEY', '')
+
 app = FastAPI()
-
-# Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
+sentiment_analyzer = SentimentIntensityAnalyzer()
 
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
 
-# Define Models
-class StatusCheck(BaseModel):
-    model_config = ConfigDict(extra="ignore")  # Ignore MongoDB's _id field
-    
-    id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+# ─── Utility ───
+def hash_password(password: str) -> str:
+    return hashlib.sha256(password.encode()).hexdigest()
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
+def create_token(user_id: str, email: str) -> str:
+    import base64, json, time
+    header = base64.urlsafe_b64encode(json.dumps({"alg": "HS256"}).encode()).decode()
+    payload_data = {"user_id": user_id, "email": email, "exp": int(time.time()) + 86400 * 7}
+    payload = base64.urlsafe_b64encode(json.dumps(payload_data).encode()).decode()
+    signature = hmac.new(JWT_SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256).hexdigest()
+    return f"{header}.{payload}.{signature}"
 
-# Add your routes to the router instead of directly to app
+def verify_token(token: str) -> dict:
+    import base64, json, time
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        header, payload, signature = parts
+        expected_sig = hmac.new(JWT_SECRET.encode(), f"{header}.{payload}".encode(), hashlib.sha256).hexdigest()
+        if signature != expected_sig:
+            return None
+        payload_data = json.loads(base64.urlsafe_b64decode(payload + "=="))
+        if payload_data.get("exp", 0) < time.time():
+            return None
+        return payload_data
+    except Exception:
+        return None
+
+async def get_current_user(authorization: Optional[str] = Header(None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    token = authorization.split(" ")[1]
+    user_data = verify_token(token)
+    if not user_data:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    return user_data
+
+# ─── Models ───
+class RegisterInput(BaseModel):
+    email: str
+    password: str
+    name: str = "Analyst"
+
+class LoginInput(BaseModel):
+    email: str
+    password: str
+
+class WatchlistInput(BaseModel):
+    name: str
+    route_from: str
+    route_to: str
+    commodity: str = "General"
+
+class StrikeInput(BaseModel):
+    country_code: str
+    timeline: str = "1month"
+    commodity_filter: Optional[str] = None
+
+# ─── Auth ───
+@api_router.post("/auth/register")
+async def register(input: RegisterInput):
+    existing = await db.users.find_one({"email": input.email}, {"_id": 0})
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+    user_id = str(uuid.uuid4())
+    user_doc = {
+        "id": user_id, "email": input.email, "name": input.name,
+        "password_hash": hash_password(input.password),
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.users.insert_one(user_doc)
+    token = create_token(user_id, input.email)
+    return {"token": token, "user": {"id": user_id, "email": input.email, "name": input.name}}
+
+@api_router.post("/auth/login")
+async def login(input: LoginInput):
+    user = await db.users.find_one({"email": input.email}, {"_id": 0})
+    if not user or user["password_hash"] != hash_password(input.password):
+        raise HTTPException(status_code=401, detail="Invalid credentials")
+    token = create_token(user["id"], user["email"])
+    return {"token": token, "user": {"id": user["id"], "email": user["email"], "name": user["name"]}}
+
+@api_router.get("/auth/me")
+async def get_me(user=Depends(get_current_user)):
+    u = await db.users.find_one({"id": user["user_id"]}, {"_id": 0, "password_hash": 0})
+    if not u:
+        raise HTTPException(status_code=404, detail="User not found")
+    return u
+
+# ─── Country Data ───
+COUNTRIES_DATA = {
+    "US": {"name": "United States", "code": "US", "lat": 38.9, "lng": -77.0, "gdp": 25460, "region": "North America",
+           "exports": {"total": 2085, "top": ["Refined Petroleum", "Crude Petroleum", "Integrated Circuits", "Aircraft", "Soybeans"]},
+           "imports": {"total": 3277, "top": ["Cars", "Crude Petroleum", "Computers", "Packaged Medicaments", "Broadcasting Equipment"]},
+           "trade_partners": ["CN", "CA", "MX", "JP", "DE", "KR", "GB", "IN", "TW", "BR"],
+           "commodities": {"energy": 0.15, "semiconductors": 0.25, "grain": 0.20, "metals": 0.10}},
+    "CN": {"name": "China", "code": "CN", "lat": 39.9, "lng": 116.4, "gdp": 17960, "region": "East Asia",
+           "exports": {"total": 3594, "top": ["Broadcasting Equipment", "Computers", "Integrated Circuits", "Office Machine Parts", "Telephones"]},
+           "imports": {"total": 2716, "top": ["Crude Petroleum", "Integrated Circuits", "Iron Ore", "Gold", "Soybeans"]},
+           "trade_partners": ["US", "JP", "KR", "DE", "AU", "TW", "BR", "SG", "MY", "RU"],
+           "commodities": {"energy": 0.20, "semiconductors": 0.35, "grain": 0.10, "metals": 0.25}},
+    "DE": {"name": "Germany", "code": "DE", "lat": 52.5, "lng": 13.4, "gdp": 4260, "region": "Europe",
+           "exports": {"total": 1810, "top": ["Cars", "Vehicle Parts", "Packaged Medicaments", "Aircraft", "Computers"]},
+           "imports": {"total": 1445, "top": ["Crude Petroleum", "Cars", "Vehicle Parts", "Refined Petroleum", "Computers"]},
+           "trade_partners": ["US", "CN", "FR", "NL", "PL", "IT", "AT", "GB", "CZ", "CH"],
+           "commodities": {"energy": 0.25, "semiconductors": 0.15, "grain": 0.08, "metals": 0.18}},
+    "JP": {"name": "Japan", "code": "JP", "lat": 35.7, "lng": 139.7, "gdp": 4230, "region": "East Asia",
+           "exports": {"total": 756, "top": ["Cars", "Integrated Circuits", "Vehicle Parts", "Machinery", "Iron/Steel"]},
+           "imports": {"total": 897, "top": ["Crude Petroleum", "LNG", "Computers", "Refined Petroleum", "Coal"]},
+           "trade_partners": ["CN", "US", "KR", "TW", "AU", "TH", "DE", "SG", "MY", "ID"],
+           "commodities": {"energy": 0.30, "semiconductors": 0.30, "grain": 0.05, "metals": 0.15}},
+    "GB": {"name": "United Kingdom", "code": "GB", "lat": 51.5, "lng": -0.1, "gdp": 3070, "region": "Europe",
+           "exports": {"total": 468, "top": ["Gold", "Cars", "Gas Turbines", "Crude Petroleum", "Packaged Medicaments"]},
+           "imports": {"total": 690, "top": ["Gold", "Cars", "Crude Petroleum", "Refined Petroleum", "Packaged Medicaments"]},
+           "trade_partners": ["US", "DE", "CN", "NL", "FR", "IE", "BE", "IT", "NO", "CH"],
+           "commodities": {"energy": 0.18, "semiconductors": 0.08, "grain": 0.05, "metals": 0.12}},
+    "IN": {"name": "India", "code": "IN", "lat": 28.6, "lng": 77.2, "gdp": 3390, "region": "South Asia",
+           "exports": {"total": 453, "top": ["Refined Petroleum", "Diamonds", "Packaged Medicaments", "Rice", "Jewelry"]},
+           "imports": {"total": 635, "top": ["Crude Petroleum", "Gold", "Coal", "Diamonds", "LNG"]},
+           "trade_partners": ["US", "CN", "AE", "SA", "SG", "HK", "DE", "GB", "JP", "KR"],
+           "commodities": {"energy": 0.30, "semiconductors": 0.08, "grain": 0.15, "metals": 0.12}},
+    "FR": {"name": "France", "code": "FR", "lat": 48.9, "lng": 2.3, "gdp": 2780, "region": "Europe",
+           "exports": {"total": 617, "top": ["Aircraft", "Packaged Medicaments", "Cars", "Wine", "Gas Turbines"]},
+           "imports": {"total": 714, "top": ["Crude Petroleum", "Cars", "Refined Petroleum", "Packaged Medicaments", "Computers"]},
+           "trade_partners": ["DE", "US", "IT", "ES", "BE", "GB", "NL", "CN", "CH", "PL"],
+           "commodities": {"energy": 0.20, "semiconductors": 0.10, "grain": 0.12, "metals": 0.08}},
+    "KR": {"name": "South Korea", "code": "KR", "lat": 37.6, "lng": 127.0, "gdp": 1665, "region": "East Asia",
+           "exports": {"total": 644, "top": ["Integrated Circuits", "Cars", "Refined Petroleum", "Ships", "Vehicle Parts"]},
+           "imports": {"total": 615, "top": ["Crude Petroleum", "Integrated Circuits", "LNG", "Refined Petroleum", "Coal"]},
+           "trade_partners": ["CN", "US", "JP", "VN", "TW", "DE", "AU", "SG", "MY", "IN"],
+           "commodities": {"energy": 0.25, "semiconductors": 0.40, "grain": 0.05, "metals": 0.15}},
+    "BR": {"name": "Brazil", "code": "BR", "lat": -15.8, "lng": -47.9, "gdp": 1920, "region": "South America",
+           "exports": {"total": 334, "top": ["Soybeans", "Iron Ore", "Crude Petroleum", "Sugar", "Poultry"]},
+           "imports": {"total": 219, "top": ["Refined Petroleum", "Vehicle Parts", "Fertilizers", "Crude Petroleum", "Integrated Circuits"]},
+           "trade_partners": ["CN", "US", "AR", "NL", "DE", "JP", "CL", "MX", "IN", "KR"],
+           "commodities": {"energy": 0.15, "semiconductors": 0.03, "grain": 0.35, "metals": 0.25}},
+    "CA": {"name": "Canada", "code": "CA", "lat": 45.4, "lng": -75.7, "gdp": 2140, "region": "North America",
+           "exports": {"total": 502, "top": ["Crude Petroleum", "Cars", "Gold", "Refined Petroleum", "Wood"]},
+           "imports": {"total": 472, "top": ["Cars", "Vehicle Parts", "Computers", "Delivery Trucks", "Refined Petroleum"]},
+           "trade_partners": ["US", "CN", "GB", "JP", "MX", "DE", "KR", "FR", "IT", "NL"],
+           "commodities": {"energy": 0.35, "semiconductors": 0.05, "grain": 0.15, "metals": 0.20}},
+    "AU": {"name": "Australia", "code": "AU", "lat": -35.3, "lng": 149.1, "gdp": 1675, "region": "Oceania",
+           "exports": {"total": 342, "top": ["Iron Ore", "Coal", "LNG", "Gold", "Aluminium"]},
+           "imports": {"total": 260, "top": ["Refined Petroleum", "Cars", "Computers", "Delivery Trucks", "Crude Petroleum"]},
+           "trade_partners": ["CN", "JP", "US", "KR", "IN", "SG", "NZ", "GB", "TH", "MY"],
+           "commodities": {"energy": 0.30, "semiconductors": 0.02, "grain": 0.10, "metals": 0.40}},
+    "RU": {"name": "Russia", "code": "RU", "lat": 55.8, "lng": 37.6, "gdp": 2240, "region": "Europe/Asia",
+           "exports": {"total": 532, "top": ["Crude Petroleum", "Refined Petroleum", "LNG", "Coal", "Wheat"]},
+           "imports": {"total": 259, "top": ["Cars", "Packaged Medicaments", "Computers", "Vehicle Parts", "Telephones"]},
+           "trade_partners": ["CN", "IN", "TR", "DE", "NL", "BY", "KZ", "KR", "IT", "JP"],
+           "commodities": {"energy": 0.55, "semiconductors": 0.02, "grain": 0.15, "metals": 0.15}},
+    "SA": {"name": "Saudi Arabia", "code": "SA", "lat": 24.7, "lng": 46.7, "gdp": 1108, "region": "Middle East",
+           "exports": {"total": 326, "top": ["Crude Petroleum", "Refined Petroleum", "Ethylene Polymers", "Propylene Polymers", "Acyclic Alcohols"]},
+           "imports": {"total": 153, "top": ["Cars", "Broadcasting Equipment", "Refined Petroleum", "Gold", "Computers"]},
+           "trade_partners": ["CN", "IN", "JP", "KR", "US", "AE", "EG", "SG", "TW", "TH"],
+           "commodities": {"energy": 0.70, "semiconductors": 0.01, "grain": 0.02, "metals": 0.05}},
+    "SG": {"name": "Singapore", "code": "SG", "lat": 1.3, "lng": 103.8, "gdp": 397, "region": "Southeast Asia",
+           "exports": {"total": 516, "top": ["Integrated Circuits", "Refined Petroleum", "Gold", "Gas Turbines", "Computers"]},
+           "imports": {"total": 492, "top": ["Integrated Circuits", "Refined Petroleum", "Crude Petroleum", "Gold", "Gas Turbines"]},
+           "trade_partners": ["CN", "MY", "US", "TW", "HK", "JP", "KR", "ID", "TH", "IN"],
+           "commodities": {"energy": 0.20, "semiconductors": 0.35, "grain": 0.02, "metals": 0.08}},
+    "AE": {"name": "UAE", "code": "AE", "lat": 24.5, "lng": 54.4, "gdp": 507, "region": "Middle East",
+           "exports": {"total": 424, "top": ["Crude Petroleum", "Refined Petroleum", "Gold", "Diamonds", "Broadcasting Equipment"]},
+           "imports": {"total": 380, "top": ["Gold", "Broadcasting Equipment", "Cars", "Jewelry", "Computers"]},
+           "trade_partners": ["IN", "CN", "SA", "US", "JP", "GB", "DE", "TR", "CH", "KR"],
+           "commodities": {"energy": 0.45, "semiconductors": 0.05, "grain": 0.03, "metals": 0.10}},
+    "TW": {"name": "Taiwan", "code": "TW", "lat": 25.0, "lng": 121.5, "gdp": 790, "region": "East Asia",
+           "exports": {"total": 446, "top": ["Integrated Circuits", "Computers", "Office Machine Parts", "Refined Petroleum", "LEDs"]},
+           "imports": {"total": 358, "top": ["Integrated Circuits", "Crude Petroleum", "Machinery", "Iron Ore", "Computers"]},
+           "trade_partners": ["CN", "US", "JP", "KR", "SG", "MY", "DE", "VN", "TH", "HK"],
+           "commodities": {"energy": 0.12, "semiconductors": 0.60, "grain": 0.02, "metals": 0.08}},
+    "MX": {"name": "Mexico", "code": "MX", "lat": 19.4, "lng": -99.1, "gdp": 1322, "region": "North America",
+           "exports": {"total": 578, "top": ["Cars", "Vehicle Parts", "Computers", "Delivery Trucks", "Crude Petroleum"]},
+           "imports": {"total": 505, "top": ["Refined Petroleum", "Vehicle Parts", "Integrated Circuits", "Computers", "Electrical Transformers"]},
+           "trade_partners": ["US", "CN", "DE", "JP", "KR", "CA", "BR", "IT", "MY", "TW"],
+           "commodities": {"energy": 0.15, "semiconductors": 0.10, "grain": 0.08, "metals": 0.12}},
+    "NL": {"name": "Netherlands", "code": "NL", "lat": 52.4, "lng": 4.9, "gdp": 1009, "region": "Europe",
+           "exports": {"total": 836, "top": ["Refined Petroleum", "Computers", "Packaged Medicaments", "Broadcasting Equipment", "Flowers"]},
+           "imports": {"total": 758, "top": ["Crude Petroleum", "Refined Petroleum", "Computers", "Broadcasting Equipment", "Cars"]},
+           "trade_partners": ["DE", "BE", "US", "FR", "GB", "CN", "IT", "ES", "PL", "RU"],
+           "commodities": {"energy": 0.20, "semiconductors": 0.15, "grain": 0.10, "metals": 0.08}},
+    "TR": {"name": "Turkey", "code": "TR", "lat": 39.9, "lng": 32.9, "gdp": 905, "region": "Middle East/Europe",
+           "exports": {"total": 254, "top": ["Cars", "Gold", "Vehicle Parts", "Delivery Trucks", "Iron/Steel"]},
+           "imports": {"total": 364, "top": ["Gold", "Crude Petroleum", "Refined Petroleum", "Iron/Steel", "Cars"]},
+           "trade_partners": ["DE", "RU", "CN", "US", "GB", "IT", "FR", "ES", "NL", "IN"],
+           "commodities": {"energy": 0.22, "semiconductors": 0.05, "grain": 0.10, "metals": 0.18}},
+    "EG": {"name": "Egypt", "code": "EG", "lat": 30.0, "lng": 31.2, "gdp": 476, "region": "Africa/Middle East",
+           "exports": {"total": 52, "top": ["Refined Petroleum", "Crude Petroleum", "Gold", "LNG", "Nitrogenous Fertilizers"]},
+           "imports": {"total": 81, "top": ["Wheat", "Refined Petroleum", "Crude Petroleum", "Cars", "Corn"]},
+           "trade_partners": ["CN", "US", "SA", "TR", "IT", "DE", "RU", "IN", "AE", "KR"],
+           "commodities": {"energy": 0.20, "semiconductors": 0.02, "grain": 0.30, "metals": 0.08}},
+}
+
+# ─── Trade Routes ───
+TRADE_ROUTES = [
+    {"from": "US", "to": "CN", "type": "sea", "volume": 585, "commodity": "Soybeans", "category": "grain"},
+    {"from": "CN", "to": "US", "type": "sea", "volume": 536, "commodity": "Electronics", "category": "semiconductors"},
+    {"from": "SA", "to": "CN", "type": "sea", "volume": 298, "commodity": "Crude Oil", "category": "energy"},
+    {"from": "SA", "to": "JP", "type": "sea", "volume": 187, "commodity": "Crude Oil", "category": "energy"},
+    {"from": "SA", "to": "IN", "type": "sea", "volume": 214, "commodity": "Crude Oil", "category": "energy"},
+    {"from": "AU", "to": "CN", "type": "sea", "volume": 245, "commodity": "Iron Ore", "category": "metals"},
+    {"from": "AU", "to": "JP", "type": "sea", "volume": 156, "commodity": "Coal/LNG", "category": "energy"},
+    {"from": "TW", "to": "US", "type": "air", "volume": 178, "commodity": "Semiconductors", "category": "semiconductors"},
+    {"from": "TW", "to": "CN", "type": "sea", "volume": 156, "commodity": "Integrated Circuits", "category": "semiconductors"},
+    {"from": "KR", "to": "CN", "type": "sea", "volume": 145, "commodity": "Semiconductors", "category": "semiconductors"},
+    {"from": "KR", "to": "US", "type": "sea", "volume": 112, "commodity": "Cars", "category": "metals"},
+    {"from": "DE", "to": "US", "type": "sea", "volume": 161, "commodity": "Cars", "category": "metals"},
+    {"from": "DE", "to": "CN", "type": "sea", "volume": 119, "commodity": "Machinery", "category": "metals"},
+    {"from": "RU", "to": "CN", "type": "road", "volume": 190, "commodity": "Crude Oil", "category": "energy"},
+    {"from": "RU", "to": "DE", "type": "road", "volume": 78, "commodity": "Natural Gas", "category": "energy"},
+    {"from": "RU", "to": "IN", "type": "sea", "volume": 95, "commodity": "Crude Oil", "category": "energy"},
+    {"from": "BR", "to": "CN", "type": "sea", "volume": 198, "commodity": "Soybeans", "category": "grain"},
+    {"from": "CA", "to": "US", "type": "road", "volume": 352, "commodity": "Crude Oil", "category": "energy"},
+    {"from": "MX", "to": "US", "type": "road", "volume": 382, "commodity": "Cars/Parts", "category": "metals"},
+    {"from": "US", "to": "JP", "type": "sea", "volume": 89, "commodity": "LNG", "category": "energy"},
+    {"from": "SG", "to": "CN", "type": "sea", "volume": 134, "commodity": "Refined Petroleum", "category": "energy"},
+    {"from": "NL", "to": "DE", "type": "road", "volume": 198, "commodity": "Refined Petroleum", "category": "energy"},
+    {"from": "IN", "to": "US", "type": "sea", "volume": 87, "commodity": "Pharmaceuticals", "category": "grain"},
+    {"from": "AE", "to": "IN", "type": "sea", "volume": 112, "commodity": "Crude Oil", "category": "energy"},
+    {"from": "US", "to": "GB", "type": "air", "volume": 76, "commodity": "Aircraft", "category": "metals"},
+    {"from": "FR", "to": "US", "type": "air", "volume": 68, "commodity": "Aircraft", "category": "metals"},
+    {"from": "JP", "to": "US", "type": "sea", "volume": 134, "commodity": "Cars", "category": "metals"},
+    {"from": "CN", "to": "DE", "type": "sea", "volume": 98, "commodity": "Electronics", "category": "semiconductors"},
+    {"from": "EG", "to": "TR", "type": "sea", "volume": 22, "commodity": "LNG", "category": "energy"},
+    {"from": "RU", "to": "EG", "type": "sea", "volume": 35, "commodity": "Wheat", "category": "grain"},
+    {"from": "TW", "to": "JP", "type": "sea", "volume": 89, "commodity": "Chips", "category": "semiconductors"},
+    {"from": "TW", "to": "KR", "type": "sea", "volume": 67, "commodity": "Chips", "category": "semiconductors"},
+]
+
+# ─── Bottleneck Data ───
+BOTTLENECKS = [
+    {"id": "suez", "name": "Suez Canal", "lat": 30.58, "lng": 32.27, "daily_trade_value": 9.6,
+     "routes_affected": 42, "risk_score": 0.72, "description": "12% of global trade passes through here. Closure adds 10-15 days to Europe-Asia routes."},
+    {"id": "hormuz", "name": "Strait of Hormuz", "lat": 26.57, "lng": 56.25, "daily_trade_value": 21.5,
+     "routes_affected": 28, "risk_score": 0.85, "description": "21% of global oil consumption transits daily. Critical for LNG exports from Qatar."},
+    {"id": "malacca", "name": "Strait of Malacca", "lat": 2.5, "lng": 101.5, "daily_trade_value": 5.3,
+     "routes_affected": 35, "risk_score": 0.65, "description": "25% of global shipping passes through. Key route for China's energy imports."},
+    {"id": "panama", "name": "Panama Canal", "lat": 9.08, "lng": -79.68, "daily_trade_value": 3.2,
+     "routes_affected": 22, "risk_score": 0.45, "description": "5% of global trade. Drought conditions limiting capacity since 2023."},
+    {"id": "taiwan_strait", "name": "Taiwan Strait", "lat": 24.0, "lng": 119.5, "daily_trade_value": 7.8,
+     "routes_affected": 30, "risk_score": 0.78, "description": "88% of world's largest container ships transit annually. Critical semiconductor supply chain."},
+    {"id": "bosporus", "name": "Bosporus Strait", "lat": 41.12, "lng": 29.05, "daily_trade_value": 2.1,
+     "routes_affected": 15, "risk_score": 0.55, "description": "Major grain and oil transit point connecting Black Sea to Mediterranean."},
+]
+
+# ─── Endpoints ───
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Aegis Globe API", "version": "1.0.0"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.model_dump()
-    status_obj = StatusCheck(**status_dict)
-    
-    # Convert to dict and serialize datetime to ISO string for MongoDB
-    doc = status_obj.model_dump()
-    doc['timestamp'] = doc['timestamp'].isoformat()
-    
-    _ = await db.status_checks.insert_one(doc)
-    return status_obj
+@api_router.get("/countries")
+async def get_countries():
+    return list(COUNTRIES_DATA.values())
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    # Exclude MongoDB's _id field from the query results
-    status_checks = await db.status_checks.find({}, {"_id": 0}).to_list(1000)
-    
-    # Convert ISO string timestamps back to datetime objects
-    for check in status_checks:
-        if isinstance(check['timestamp'], str):
-            check['timestamp'] = datetime.fromisoformat(check['timestamp'])
-    
-    return status_checks
+@api_router.get("/countries/{code}")
+async def get_country(code: str):
+    c = COUNTRIES_DATA.get(code.upper())
+    if not c:
+        raise HTTPException(status_code=404, detail="Country not found")
+    return c
 
-# Include the router in the main app
+@api_router.get("/trade-routes")
+async def get_trade_routes(country: Optional[str] = None, category: Optional[str] = None):
+    routes = TRADE_ROUTES
+    if country:
+        country = country.upper()
+        routes = [r for r in routes if r["from"] == country or r["to"] == country]
+    if category:
+        routes = [r for r in routes if r["category"] == category]
+    return routes
+
+@api_router.get("/bottlenecks")
+async def get_bottlenecks():
+    return BOTTLENECKS
+
+# ─── Strike Simulation Engine ───
+@api_router.post("/simulate/strike")
+async def simulate_strike(input: StrikeInput):
+    target = COUNTRIES_DATA.get(input.country_code.upper())
+    if not target:
+        raise HTTPException(status_code=404, detail="Country not found")
+
+    code = input.country_code.upper()
+    timeline_multipliers = {"1week": 0.08, "1month": 0.33, "1year": 1.0}
+    mult = timeline_multipliers.get(input.timeline, 0.33)
+
+    # Direct impact: total trade stoppage
+    direct_export_loss = target["exports"]["total"] * mult
+    direct_import_loss = target["imports"]["total"] * mult
+
+    # Find affected trade routes
+    affected_routes = [r for r in TRADE_ROUTES if r["from"] == code or r["to"] == code]
+    if input.commodity_filter:
+        affected_routes = [r for r in affected_routes if r["category"] == input.commodity_filter]
+
+    # Calculate indirect/cascade effects
+    cascade_effects = []
+    affected_countries = set()
+    for route in affected_routes:
+        partner_code = route["to"] if route["from"] == code else route["from"]
+        partner = COUNTRIES_DATA.get(partner_code)
+        if partner:
+            affected_countries.add(partner_code)
+            # Calculate dependency weight
+            partner_total_trade = partner["exports"]["total"] + partner["imports"]["total"]
+            dependency = route["volume"] / partner_total_trade if partner_total_trade > 0 else 0
+            cost_impact = route["volume"] * mult * (1 + dependency)
+            cascade_effects.append({
+                "country_code": partner_code,
+                "country_name": partner["name"],
+                "dependency_weight": round(dependency, 4),
+                "trade_volume_at_risk": round(route["volume"] * mult, 1),
+                "estimated_cost_impact": round(cost_impact, 1),
+                "commodity": route["commodity"],
+                "route_type": route["type"],
+                "severity": "critical" if dependency > 0.1 else "high" if dependency > 0.05 else "moderate"
+            })
+
+    # Second-order effects (country C depends on country B which depends on target)
+    second_order = []
+    for affected_code in affected_countries:
+        affected_data = COUNTRIES_DATA.get(affected_code)
+        if affected_data:
+            for partner_code in affected_data.get("trade_partners", [])[:5]:
+                if partner_code != code and partner_code not in affected_countries:
+                    partner = COUNTRIES_DATA.get(partner_code)
+                    if partner:
+                        indirect_routes = [r for r in TRADE_ROUTES if
+                                          (r["from"] == affected_code and r["to"] == partner_code) or
+                                          (r["from"] == partner_code and r["to"] == affected_code)]
+                        for ir in indirect_routes:
+                            cost = ir["volume"] * mult * 0.3  # 30% spillover
+                            second_order.append({
+                                "country_code": partner_code,
+                                "country_name": partner["name"],
+                                "via_country": affected_data["name"],
+                                "estimated_spillover": round(cost, 1),
+                                "commodity": ir["commodity"],
+                                "severity": "low"
+                            })
+
+    # Bottleneck impact
+    bottleneck_impacts = []
+    for bn in BOTTLENECKS:
+        # Check if target country's routes pass through this bottleneck
+        relevance = 0
+        if code in ["SA", "AE", "IN", "EG"] and bn["id"] in ["suez", "hormuz"]:
+            relevance = 0.8
+        elif code in ["CN", "JP", "KR", "TW", "SG"] and bn["id"] in ["malacca", "taiwan_strait"]:
+            relevance = 0.7
+        elif code in ["US", "BR", "MX", "CA"] and bn["id"] in ["panama"]:
+            relevance = 0.5
+        elif code in ["RU", "TR", "EG"] and bn["id"] in ["bosporus", "suez"]:
+            relevance = 0.6
+        if relevance > 0:
+            bottleneck_impacts.append({
+                "bottleneck": bn["name"],
+                "relevance_score": relevance,
+                "daily_trade_at_risk": round(bn["daily_trade_value"] * relevance, 1),
+                "risk_multiplier": round(bn["risk_score"] * relevance, 2)
+            })
+
+    # Top commodities at risk
+    commodities_at_risk = {}
+    for route in affected_routes:
+        cat = route["category"]
+        if cat not in commodities_at_risk:
+            commodities_at_risk[cat] = {"volume": 0, "routes": 0}
+        commodities_at_risk[cat]["volume"] += route["volume"] * mult
+        commodities_at_risk[cat]["routes"] += 1
+    top_commodities = [{"category": k, "volume_at_risk": round(v["volume"], 1), "routes_affected": v["routes"]}
+                       for k, v in sorted(commodities_at_risk.items(), key=lambda x: -x[1]["volume"])]
+
+    return {
+        "target": {"code": code, "name": target["name"], "gdp": target["gdp"]},
+        "timeline": input.timeline,
+        "direct_impact": {
+            "export_loss_billion": round(direct_export_loss, 1),
+            "import_loss_billion": round(direct_import_loss, 1),
+            "total_trade_disruption": round(direct_export_loss + direct_import_loss, 1)
+        },
+        "cascade_effects": sorted(cascade_effects, key=lambda x: -x["estimated_cost_impact"]),
+        "second_order_effects": second_order[:10],
+        "bottleneck_impacts": bottleneck_impacts,
+        "commodities_at_risk": top_commodities,
+        "affected_routes": len(affected_routes),
+        "affected_countries": len(affected_countries),
+        "total_estimated_cost": round(
+            direct_export_loss + direct_import_loss + sum(c["estimated_cost_impact"] for c in cascade_effects), 1
+        )
+    }
+
+# ─── News / Sentiment ───
+@api_router.get("/news/{country_code}")
+async def get_country_news(country_code: str):
+    code = country_code.upper()
+    country = COUNTRIES_DATA.get(code)
+    if not country:
+        raise HTTPException(status_code=404, detail="Country not found")
+
+    # Check cache first (12h)
+    cache_key = f"news_{code}"
+    cached = await db.news_cache.find_one({"key": cache_key}, {"_id": 0})
+    if cached:
+        cache_time = datetime.fromisoformat(cached["cached_at"])
+        if datetime.now(timezone.utc) - cache_time < timedelta(hours=12):
+            return cached["data"]
+
+    # Fetch from World News API
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as http_client:
+            params = {
+                "text": f"{country['name']} trade sanctions conflict economy",
+                "source-countries": code.lower(),
+                "language": "en",
+                "number": 10,
+                "api-key": WORLD_NEWS_API_KEY
+            }
+            response = await http_client.get("https://api.worldnewsapi.com/search-news", params=params)
+            if response.status_code == 200:
+                data = response.json()
+                articles = data.get("news", [])
+            else:
+                logger.warning(f"News API returned {response.status_code}")
+                articles = []
+    except Exception as e:
+        logger.error(f"News API error: {e}")
+        articles = []
+
+    # Analyze sentiment
+    analyzed = []
+    total_compound = 0
+    for i, art in enumerate(articles[:10]):
+        text = f"{art.get('title', '')} {art.get('text', '')[:500]}"
+        scores = sentiment_analyzer.polarity_scores(text)
+        sentiment = "positive" if scores["compound"] > 0.05 else "negative" if scores["compound"] < -0.05 else "neutral"
+        total_compound += scores["compound"]
+        analyzed.append({
+            "title": art.get("title", ""),
+            "url": art.get("url", ""),
+            "publish_date": art.get("publish_date", ""),
+            "source": art.get("author", "Unknown"),
+            "sentiment": sentiment,
+            "compound_score": round(scores["compound"], 3),
+            "image": art.get("image", "")
+        })
+
+    volatility_score = round(abs(total_compound / max(len(analyzed), 1)), 2)
+    negative_pct = round(len([a for a in analyzed if a["sentiment"] == "negative"]) / max(len(analyzed), 1) * 100)
+
+    result = {
+        "country_code": code,
+        "country_name": country["name"],
+        "articles": analyzed,
+        "volatility_score": volatility_score,
+        "negative_percentage": negative_pct,
+        "warning_level": "critical" if negative_pct >= 80 else "high" if negative_pct >= 60 else "moderate" if negative_pct >= 40 else "low",
+        "fetched_at": datetime.now(timezone.utc).isoformat()
+    }
+
+    # Cache it
+    await db.news_cache.update_one(
+        {"key": cache_key},
+        {"$set": {"key": cache_key, "data": result, "cached_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True
+    )
+    return result
+
+# ─── FX Rates ───
+@api_router.get("/fx/rates")
+async def get_fx_rates(base: str = "USD", targets: str = "EUR,GBP,JPY,CNY,INR,BRL,KRW,AUD,CAD,SGD"):
+    # Check cache (1h)
+    cache_key = f"fx_{base}_{targets}"
+    cached = await db.fx_cache.find_one({"key": cache_key}, {"_id": 0})
+    if cached:
+        cache_time = datetime.fromisoformat(cached["cached_at"])
+        if datetime.now(timezone.utc) - cache_time < timedelta(hours=1):
+            return cached["data"]
+
+    target_list = [t.strip() for t in targets.split(",")]
+    rates = {}
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as http_client:
+            for target in target_list[:5]:  # Limit to 5 to stay in free tier
+                url = f"https://www.alphavantage.co/query?function=CURRENCY_EXCHANGE_RATE&from_currency={base}&to_currency={target}&apikey={ALPHA_VANTAGE_KEY}"
+                resp = await http_client.get(url)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    rate_data = data.get("Realtime Currency Exchange Rate", {})
+                    if rate_data:
+                        rates[target] = {
+                            "rate": float(rate_data.get("5. Exchange Rate", 0)),
+                            "bid": float(rate_data.get("8. Bid Price", 0)),
+                            "ask": float(rate_data.get("9. Ask Price", 0)),
+                        }
+    except Exception as e:
+        logger.error(f"Alpha Vantage error: {e}")
+
+    # Fallback rates if API fails
+    fallback = {"EUR": 0.92, "GBP": 0.79, "JPY": 149.5, "CNY": 7.24, "INR": 83.1, "BRL": 4.97, "KRW": 1328.0, "AUD": 1.53, "CAD": 1.36, "SGD": 1.34}
+    for t in target_list:
+        if t not in rates and t in fallback:
+            rates[t] = {"rate": fallback[t], "bid": fallback[t] * 0.999, "ask": fallback[t] * 1.001}
+
+    result = {"base": base, "rates": rates, "timestamp": datetime.now(timezone.utc).isoformat()}
+
+    await db.fx_cache.update_one(
+        {"key": cache_key},
+        {"$set": {"key": cache_key, "data": result, "cached_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True
+    )
+    return result
+
+# ─── Watchlist ───
+@api_router.get("/watchlist")
+async def get_watchlist(user=Depends(get_current_user)):
+    items = await db.watchlists.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(100)
+    return items
+
+@api_router.post("/watchlist")
+async def add_watchlist(input: WatchlistInput, user=Depends(get_current_user)):
+    item = {
+        "id": str(uuid.uuid4()),
+        "user_id": user["user_id"],
+        "name": input.name,
+        "route_from": input.route_from.upper(),
+        "route_to": input.route_to.upper(),
+        "commodity": input.commodity,
+        "created_at": datetime.now(timezone.utc).isoformat()
+    }
+    await db.watchlists.insert_one(item)
+    item.pop("_id", None)
+    return item
+
+@api_router.delete("/watchlist/{item_id}")
+async def delete_watchlist(item_id: str, user=Depends(get_current_user)):
+    result = await db.watchlists.delete_one({"id": item_id, "user_id": user["user_id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Item not found")
+    return {"deleted": True}
+
+# ─── Commodities ───
+@api_router.get("/commodities")
+async def get_commodities():
+    return [
+        {"id": "energy", "name": "Energy", "color": "#ff3b30", "items": ["Crude Oil", "LNG", "Refined Petroleum", "Coal", "Natural Gas"]},
+        {"id": "semiconductors", "name": "Semiconductors", "color": "#00f3ff", "items": ["Integrated Circuits", "Memory Chips", "Processors", "LEDs", "Displays"]},
+        {"id": "grain", "name": "Agriculture", "color": "#ffcc00", "items": ["Wheat", "Soybeans", "Corn", "Rice", "Sugar"]},
+        {"id": "metals", "name": "Metals & Manufacturing", "color": "#007aff", "items": ["Iron Ore", "Steel", "Aluminium", "Cars", "Machinery"]},
+    ]
+
 app.include_router(api_router)
-
 app.add_middleware(
     CORSMiddleware,
     allow_credentials=True,
@@ -76,13 +593,6 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():

@@ -1,34 +1,101 @@
-.App-logo {
-    height: 40vmin;
-    pointer-events: none;
+/* Aegis Globe - Neon Noir Theme */
+
+/* Globe container */
+.globe-container {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
 }
 
-@media (prefers-reduced-motion: no-preference) {
-    .App-logo {
-        animation: App-logo-spin infinite 20s linear;
-    }
+/* Glass panels */
+.glass-panel {
+  background: rgba(0, 0, 0, 0.4);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.App-header {
-    background-color: #0f0f10;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    font-size: calc(10px + 2vmin);
-    color: white;
+/* Neon glow effects */
+.neon-glow-cyan {
+  box-shadow: 0 0 10px rgba(0, 243, 255, 0.3), 0 0 20px rgba(0, 243, 255, 0.1);
 }
 
-.App-link {
-    color: #61dafb;
+.neon-glow-red {
+  box-shadow: 0 0 10px rgba(255, 59, 48, 0.3), 0 0 20px rgba(255, 59, 48, 0.1);
 }
 
-@keyframes App-logo-spin {
-    from {
-        transform: rotate(0deg);
-    }
-    to {
-        transform: rotate(360deg);
-    }
+.neon-glow-amber {
+  box-shadow: 0 0 10px rgba(255, 204, 0, 0.3), 0 0 20px rgba(255, 204, 0, 0.1);
+}
+
+.neon-text-cyan {
+  text-shadow: 0 0 5px rgba(0, 243, 255, 0.5);
+}
+
+.neon-text-red {
+  text-shadow: 0 0 5px rgba(255, 59, 48, 0.5);
+}
+
+/* Marching ants animation for trade routes */
+@keyframes marchingAnts {
+  0% { stroke-dashoffset: 0; }
+  100% { stroke-dashoffset: -20; }
+}
+
+/* Pulse animation */
+@keyframes pulse-neon {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+
+.pulse-marker {
+  animation: pulse-neon 2s ease-in-out infinite;
+}
+
+/* Warning pulse for high volatility countries */
+@keyframes warning-pulse {
+  0%, 100% { border-color: rgba(255, 59, 48, 0.2); }
+  50% { border-color: rgba(255, 59, 48, 0.8); }
+}
+
+.warning-pulse {
+  animation: warning-pulse 2s ease-in-out infinite;
+}
+
+/* News ticker scroll */
+@keyframes ticker-scroll {
+  0% { transform: translateX(100%); }
+  100% { transform: translateX(-100%); }
+}
+
+.ticker-scroll {
+  animation: ticker-scroll 30s linear infinite;
+}
+
+/* Staggered fade in */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.animate-fade-in-up {
+  animation: fadeInUp 0.4s ease-out forwards;
+}
+
+/* Strike mode indicator */
+@keyframes strikeFlash {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 1; }
+}
+
+.strike-active {
+  animation: strikeFlash 1s ease-in-out infinite;
+}
+
+/* Grid overlay */
+.grid-overlay {
+  background-image: 
+    linear-gradient(to right, rgba(255,255,255,0.02) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255,255,255,0.02) 1px, transparent 1px);
+  background-size: 40px 40px;
 }
