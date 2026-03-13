@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { Crosshair, Shield, Layers, Clock, DollarSign, Bookmark, LogIn, LogOut, User, ChevronDown, Zap, Droplets, Cpu, Wheat } from "lucide-react";
+import { Crosshair, Shield, Layers, Clock, DollarSign, Bookmark, LogIn, LogOut, User, ChevronDown, Zap, Droplets, Cpu, Wheat, Fuel, Pill, Car, CircuitBoard, Mountain, Shirt } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
@@ -13,10 +13,14 @@ const TIMELINES = [
 
 const COMMODITY_LAYERS = [
   { value: "all", label: "All", icon: Layers, color: "text-white" },
-  { value: "energy", label: "Energy", icon: Zap, color: "text-red-400" },
+  { value: "oil", label: "Oil", icon: Fuel, color: "text-orange-400" },
+  { value: "energy", label: "Gas/LNG", icon: Zap, color: "text-red-400" },
   { value: "semiconductors", label: "Chips", icon: Cpu, color: "text-cyan-400" },
   { value: "grain", label: "Grain", icon: Wheat, color: "text-yellow-400" },
-  { value: "metals", label: "Metals", icon: Droplets, color: "text-blue-400" },
+  { value: "metals", label: "Metals", icon: Mountain, color: "text-blue-400" },
+  { value: "pharma", label: "Pharma", icon: Pill, color: "text-emerald-400" },
+  { value: "vehicles", label: "Vehicles", icon: Car, color: "text-purple-400" },
+  { value: "tech", label: "Tech", icon: CircuitBoard, color: "text-pink-400" },
 ];
 
 const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CNY", "INR", "KRW", "BRL", "AUD", "CAD"];
@@ -83,7 +87,7 @@ export default function TopBar({
           {/* Center: Commodity Layers + Timeline */}
           <div className="flex items-center gap-3">
             {/* Commodity Layers */}
-            <div className="flex items-center gap-1" data-testid="commodity-filters">
+            <div className="flex items-center gap-0.5 flex-wrap" data-testid="commodity-filters">
               {COMMODITY_LAYERS.map((layer) => {
                 const Icon = layer.icon;
                 return (
@@ -92,14 +96,14 @@ export default function TopBar({
                       <button
                         data-testid={`commodity-${layer.value}`}
                         onClick={() => onCommodityChange(layer.value)}
-                        className={`flex items-center gap-1 px-2.5 py-1 text-xs uppercase tracking-wider transition-all ${
+                        className={`flex items-center gap-1 px-2 py-1 text-[10px] uppercase tracking-wider transition-all ${
                           commodityFilter === layer.value
                             ? `${layer.color} bg-white/10 border border-white/20`
                             : "text-gray-500 hover:text-gray-300 border border-transparent"
                         }`}
                         style={{ fontFamily: "Rajdhani" }}
                       >
-                        <Icon className="w-3.5 h-3.5" />
+                        <Icon className="w-3 h-3" />
                         {layer.label}
                       </button>
                     </TooltipTrigger>
