@@ -1,0 +1,141 @@
+{
+  "project_name": "Aegis Globe",
+  "theme": "Neon-Noir",
+  "identity": {
+    "brand_name": "Aegis Globe",
+    "mission": "Global Trade & Geopolitical Impact Simulator",
+    "tone": "High-Frequency, Precision, Futuristic, Financial, Dark",
+    "persona": "The Architect of Geopolitics"
+  },
+  "typography": {
+    "font_family": {
+      "heading": "Rajdhani, sans-serif",
+      "body": "Inter, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "scale": {
+      "h1": "text-5xl font-bold tracking-tight uppercase",
+      "h2": "text-3xl font-semibold tracking-tight",
+      "h3": "text-xl font-medium tracking-wide uppercase text-muted-foreground",
+      "p": "text-base leading-relaxed text-gray-300",
+      "small": "text-xs font-mono text-gray-500 uppercase tracking-widest"
+    },
+    "google_fonts_import": "https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&family=Rajdhani:wght@400;500;600;700&display=swap"
+  },
+  "colors": {
+    "background": "#0a0a0a",
+    "foreground": "#ffffff",
+    "primary": "#00f3ff",
+    "secondary": "#007aff",
+    "accent": "#ffcc00",
+    "muted": "#1a1a1a",
+    "border": "rgba(255, 255, 255, 0.1)",
+    "neon_cyan": "#00f3ff",
+    "neon_blue": "#007aff",
+    "neon_amber": "#ffcc00",
+    "neon_red": "#ff3b30",
+    "gradient_surface": "linear-gradient(180deg, rgba(255,255,255,0.05) 0%, rgba(255,255,255,0.02) 100%)",
+    "tailwind_config_extension": {
+      "colors": {
+        "neon-cyan": "#00f3ff",
+        "neon-blue": "#007aff",
+        "neon-amber": "#ffcc00",
+        "neon-red": "#ff3b30",
+        "charcoal": "#0a0a0a",
+        "glass-border": "rgba(255, 255, 255, 0.1)"
+      },
+      "backgroundImage": {
+        "grid-pattern": "linear-gradient(to right, #1a1a1a 1px, transparent 1px), linear-gradient(to bottom, #1a1a1a 1px, transparent 1px)"
+      }
+    }
+  },
+  "visual_enhancers": {
+    "glassmorphism": {
+      "base": "backdrop-blur-xl bg-black/40 border border-white/10 shadow-2xl",
+      "overlay": "backdrop-blur-md bg-black/60"
+    },
+    "neon_glow": {
+      "box_shadow": "0 0 10px rgba(0, 243, 255, 0.3), 0 0 20px rgba(0, 243, 255, 0.1)",
+      "text_shadow": "0 0 5px rgba(0, 243, 255, 0.5)"
+    },
+    "borders": "1px solid rgba(255, 255, 255, 0.1)",
+    "grid_background": "radial-gradient(circle at center, #1a1a1a 1px, transparent 1px) 0 0 / 20px 20px"
+  },
+  "layout": {
+    "dashboard_grid": "grid grid-cols-1 md:grid-cols-12 gap-6 p-6 h-screen overflow-hidden",
+    "bento_grid": {
+      "main": "col-span-12 md:col-span-9 h-full relative rounded-2xl border border-white/10 overflow-hidden",
+      "sidebar": "col-span-12 md:col-span-3 h-full flex flex-col gap-6"
+    },
+    "spacing": {
+      "container_padding": "p-6 md:p-8",
+      "element_gap": "gap-4"
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-neon-cyan text-black font-rajdhani font-bold px-6 py-2 rounded-none hover:bg-white hover:text-black transition-all shadow-[0_0_15px_rgba(0,243,255,0.3)] uppercase tracking-wider",
+      "secondary": "border border-white/20 text-white font-rajdhani px-6 py-2 rounded-none hover:border-neon-cyan hover:text-neon-cyan transition-all uppercase tracking-wider",
+      "danger": "bg-red-900/20 border border-red-500 text-red-500 font-rajdhani px-6 py-2 hover:bg-red-500 hover:text-white transition-all"
+    },
+    "cards": {
+      "default": "bg-black/40 backdrop-blur-md border border-white/10 p-6 rounded-lg hover:border-neon-cyan/50 transition-colors duration-300",
+      "interactive": "group relative overflow-hidden bg-black/40 backdrop-blur-md border border-white/10 p-6 rounded-lg hover:border-neon-cyan transition-all cursor-pointer"
+    },
+    "inputs": {
+      "default": "bg-black/50 border border-white/10 text-white placeholder-gray-600 px-4 py-2 focus:border-neon-cyan focus:ring-1 focus:ring-neon-cyan outline-none rounded-none font-mono text-sm"
+    }
+  },
+  "motion": {
+    "libraries": ["framer-motion"],
+    "defaults": {
+      "duration": 0.3,
+      "ease": "easeInOut"
+    },
+    "animations": {
+      "fade_in": { "initial": { "opacity": 0 }, "animate": { "opacity": 1 } },
+      "slide_up": { "initial": { "y": 20, "opacity": 0 }, "animate": { "y": 0, "opacity": 1 } },
+      "pulse_border": { "animate": { "borderColor": ["rgba(0,243,255,0.2)", "rgba(0,243,255,0.8)", "rgba(0,243,255,0.2)"] }, "transition": { "duration": 2, "repeat": "Infinity" } }
+    }
+  },
+  "three_js": {
+    "library": "react-three-fiber",
+    "globe_library": "r3f-globe",
+    "styles": {
+      "globe_color": "#050505",
+      "atmosphere_color": "#00f3ff",
+      "atmosphere_glow": "intensity 0.5, falloff 0.3",
+      "arc_colors": {
+        "air": "#00f3ff",
+        "sea": "#007aff",
+        "road": "#ffcc00"
+      },
+      "marker_color": "#ff3b30",
+      "marker_pulse": true
+    }
+  },
+  "image_urls": {
+    "hero_background": "https://images.unsplash.com/photo-1760734838570-9b9da0e7a6b5",
+    "trade_port_context": "https://images.unsplash.com/photo-1761307234324-0c9eadb951de",
+    "market_trader": "https://images.unsplash.com/photo-1669794911682-4fded20a9cab",
+    "tech_server": "https://images.unsplash.com/photo-1691435828932-911a7801adfb"
+  },
+  "instructions_to_main_agent": [
+    "1. THEME: Implement 'Neon-Noir'. Use #0a0a0a as the absolute background. No gray backgrounds.",
+    "2. TYPOGRAPHY: Import 'Rajdhani' and 'JetBrains Mono'. Use Rajdhani for all headings and buttons. Use JetBrains Mono for all data points, numbers, and charts.",
+    "3. GLOBE: Use 'react-three-fiber' and 'r3f-globe'. The globe must be dark (#050505) with glowing cyan atmosphere. Do not use a realistic earth texture; use a dark tech/wireframe aesthetic if possible, or a very dark map.",
+    "4. COMPONENTS: Override Shadcn default styles. Remove rounded corners (use rounded-sm or rounded-none) for a sharper, military/tech feel. Set borders to white/10.",
+    "5. LAYOUT: Create a main layout with a full-screen background map/globe. Overlay UI panels using absolute positioning or a grid overlay. Do not block the globe entirely.",
+    "6. CHARTS: Use Recharts. Style lines with neon-cyan (#00f3ff) and neon-amber (#ffcc00). Hide grids or make them very subtle (white/5). Tooltips must be dark glassmorphism.",
+    "7. GLASSMORPHISM: Apply 'backdrop-blur-md bg-black/40 border border-white/10' to all sidebars and floating panels.",
+    "8. MICRO-INTERACTIONS: All buttons must have a hover state (glow or color invert). All cards must hover-lift slightly.",
+    "9. DATA-TESTID: Add data-testid to all interactive elements (buttons, inputs, trade-routes, country-selectors)."
+  ],
+  "universal_guidelines": [
+    "Do not use gradients for backgrounds, only for accents.",
+    "Ensure 4.5:1 contrast ratio for text.",
+    "Use 'sonner' for toasts.",
+    "Do not use generic 'Inter' for headings.",
+    "Avoid 'AI slop' rounded designs; go for sharp, intentional geometry."
+  ]
+}
