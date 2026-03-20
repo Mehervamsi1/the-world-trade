@@ -18,9 +18,22 @@ from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-mongo_url = os.environ['MONGO_URL']
-client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+mongo_url = os.environ.get('MONGO_URL', 'mongodb://localhost:27017')
+client = AsyncIOMotorClient(
+    mongo_url,
+    serverSelectionTimeoutMS=3000,
+    connectTimeoutMS=3000,
+    socketTimeoutMS=5000,
+)
+db = client[os.environ.get('DB_NAME', 'aegis_globe')]
+
+async def is_db_available():
+    """Check if MongoDB is reachable."""
+    try:
+        await client.admin.command('ping')
+        return True
+    except Exception:
+        return False
 
 JWT_SECRET = os.environ.get('JWT_SECRET', 'fallback-secret')
 WORLD_NEWS_API_KEY = os.environ.get('WORLD_NEWS_API_KEY', '')
@@ -95,6 +108,8 @@ class StrikeInput(BaseModel):
 # ─── Auth ───
 @api_router.post("/auth/register")
 async def register(input: RegisterInput):
+    if not await is_db_available():
+        raise HTTPException(status_code=503, detail="Database unavailable")
     existing = await db.users.find_one({"email": input.email}, {"_id": 0})
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -110,6 +125,8 @@ async def register(input: RegisterInput):
 
 @api_router.post("/auth/login")
 async def login(input: LoginInput):
+    if not await is_db_available():
+        raise HTTPException(status_code=503, detail="Database unavailable")
     user = await db.users.find_one({"email": input.email}, {"_id": 0})
     if not user or user["password_hash"] != hash_password(input.password):
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -118,6 +135,8 @@ async def login(input: LoginInput):
 
 @api_router.get("/auth/me")
 async def get_me(user=Depends(get_current_user)):
+    if not await is_db_available():
+        raise HTTPException(status_code=503, detail="Database unavailable")
     u = await db.users.find_one({"id": user["user_id"]}, {"_id": 0, "password_hash": 0})
     if not u:
         raise HTTPException(status_code=404, detail="User not found")
@@ -466,11 +485,15 @@ async def get_country_news(country_code: str):
 
     # Check cache first (12h)
     cache_key = f"news_{code}"
-    cached = await db.news_cache.find_one({"key": cache_key}, {"_id": 0})
-    if cached:
-        cache_time = datetime.fromisoformat(cached["cached_at"])
-        if datetime.now(timezone.utc) - cache_time < timedelta(hours=12):
-            return cached["data"]
+    try:
+        if await is_db_available():
+            cached = await db.news_cache.find_one({"key": cache_key}, {"_id": 0})
+            if cached:
+                cache_time = datetime.fromisoformat(cached["cached_at"])
+                if datetime.now(timezone.utc) - cache_time < timedelta(hours=12):
+                    return cached["data"]
+    except Exception:
+        logger.warning("News cache read failed, proceeding without cache")
 
     # Fetch from World News API
     try:
@@ -562,11 +585,15 @@ async def get_country_news(country_code: str):
     }
 
     # Cache it
-    await db.news_cache.update_one(
-        {"key": cache_key},
-        {"$set": {"key": cache_key, "data": result, "cached_at": datetime.now(timezone.utc).isoformat()}},
-        upsert=True
-    )
+    try:
+        if await is_db_available():
+            await db.news_cache.update_one(
+                {"key": cache_key},
+                {"$set": {"key": cache_key, "data": result, "cached_at": datetime.now(timezone.utc).isoformat()}},
+                upsert=True
+            )
+    except Exception:
+        logger.warning("News cache write failed")
     return result
 
 # ─── FX Rates ───
@@ -574,11 +601,15 @@ async def get_country_news(country_code: str):
 async def get_fx_rates(base: str = "USD", targets: str = "EUR,GBP,JPY,CNY,INR,BRL,KRW,AUD,CAD,SGD"):
     # Check cache (1h)
     cache_key = f"fx_{base}_{targets}"
-    cached = await db.fx_cache.find_one({"key": cache_key}, {"_id": 0})
-    if cached:
-        cache_time = datetime.fromisoformat(cached["cached_at"])
-        if datetime.now(timezone.utc) - cache_time < timedelta(hours=1):
-            return cached["data"]
+    try:
+        if await is_db_available():
+            cached = await db.fx_cache.find_one({"key": cache_key}, {"_id": 0})
+            if cached:
+                cache_time = datetime.fromisoformat(cached["cached_at"])
+                if datetime.now(timezone.utc) - cache_time < timedelta(hours=1):
+                    return cached["data"]
+    except Exception:
+        logger.warning("FX cache read failed, proceeding without cache")
 
     target_list = [t.strip() for t in targets.split(",")]
     rates = {}
@@ -607,21 +638,29 @@ async def get_fx_rates(base: str = "USD", targets: str = "EUR,GBP,JPY,CNY,INR,BR
 
     result = {"base": base, "rates": rates, "timestamp": datetime.now(timezone.utc).isoformat()}
 
-    await db.fx_cache.update_one(
-        {"key": cache_key},
-        {"$set": {"key": cache_key, "data": result, "cached_at": datetime.now(timezone.utc).isoformat()}},
-        upsert=True
-    )
+    try:
+        if await is_db_available():
+            await db.fx_cache.update_one(
+                {"key": cache_key},
+                {"$set": {"key": cache_key, "data": result, "cached_at": datetime.now(timezone.utc).isoformat()}},
+                upsert=True
+            )
+    except Exception:
+        logger.warning("FX cache write failed")
     return result
 
 # ─── Watchlist ───
 @api_router.get("/watchlist")
 async def get_watchlist(user=Depends(get_current_user)):
+    if not await is_db_available():
+        raise HTTPException(status_code=503, detail="Database unavailable")
     items = await db.watchlists.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(100)
     return items
 
 @api_router.post("/watchlist")
 async def add_watchlist(input: WatchlistInput, user=Depends(get_current_user)):
+    if not await is_db_available():
+        raise HTTPException(status_code=503, detail="Database unavailable")
     item = {
         "id": str(uuid.uuid4()),
         "user_id": user["user_id"],
@@ -637,6 +676,8 @@ async def add_watchlist(input: WatchlistInput, user=Depends(get_current_user)):
 
 @api_router.delete("/watchlist/{item_id}")
 async def delete_watchlist(item_id: str, user=Depends(get_current_user)):
+    if not await is_db_available():
+        raise HTTPException(status_code=503, detail="Database unavailable")
     result = await db.watchlists.delete_one({"id": item_id, "user_id": user["user_id"]})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Item not found")
