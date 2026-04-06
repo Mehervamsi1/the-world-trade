@@ -113,10 +113,10 @@ class AegisAPITester:
         )
         if success and isinstance(response, list):
             print(f"   Found {len(response)} countries")
-            if len(response) >= 20:  # Check for at least 20 countries as per requirement
-                print("✅ Countries API returns sufficient data (≥20 countries)")
+            if len(response) >= 40:  # Check for exactly 40 countries as per requirement
+                print("✅ Countries API returns required data (≥40 countries)")
             else:
-                print(f"⚠️  Expected at least 20 countries, got {len(response)}")
+                print(f"❌ Expected at least 40 countries, got {len(response)}")
         return success
 
     def test_trade_routes(self):
@@ -129,6 +129,16 @@ class AegisAPITester:
         )
         if success and isinstance(response, list):
             print(f"   Found {len(response)} trade routes")
+            # Check categories distribution
+            categories = {}
+            for route in response:
+                cat = route.get('category', 'unknown')
+                categories[cat] = categories.get(cat, 0) + 1
+            print(f"   Route categories: {categories}")
+            if len(response) >= 90:
+                print("✅ Trade routes API returns sufficient data (≥90 routes)")
+            else:
+                print(f"⚠️  Expected at least 90 routes, got {len(response)}")
         return success
 
     def test_bottlenecks(self):
@@ -157,12 +167,39 @@ class AegisAPITester:
         )
         if success and isinstance(response, list):
             print(f"   Found {len(response)} commodity categories")
+            # Check for specific required categories
+            categories = [item['id'] for item in response if 'id' in item]
+            required_categories = ['oil', 'pharma']
+            for req_cat in required_categories:
+                if req_cat in categories:
+                    print(f"✅ Found required category: {req_cat}")
+                else:
+                    print(f"❌ Missing required category: {req_cat}")
+        return success
+
+    def test_simulate_strike_sa_oil(self):
+        """Test strike simulation for Saudi Arabia with oil filter"""
+        success, response = self.run_test(
+            "Strike Simulation SA Oil",
+            "POST",
+            "api/simulate/strike",
+            200,
+            data={"country_code": "SA", "timeline": "1month", "commodity_filter": "oil"}
+        )
+        if success:
+            if 'cascade_effects' in response:
+                print(f"   SA Oil simulation shows {len(response['cascade_effects'])} cascade effects")
+            if 'commodities_at_risk' in response:
+                oil_commodities = [c for c in response['commodities_at_risk'] if c.get('category') == 'oil']
+                print(f"   Found {len(oil_commodities)} oil-specific commodity impacts")
+            if 'total_estimated_cost' in response:
+                print(f"   Total estimated cost: ${response['total_estimated_cost']}B")
         return success
 
     def test_simulate_strike(self, country_code="CN"):
         """Test strike simulation"""
         success, response = self.run_test(
-            "Strike Simulation",
+            "Strike Simulation CN",
             "POST",
             "api/simulate/strike",
             200,
@@ -170,7 +207,20 @@ class AegisAPITester:
         )
         if success:
             if 'cascade_effects' in response:
-                print(f"   Simulation shows {len(response['cascade_effects'])} cascade effects")
+                print(f"   CN simulation shows {len(response['cascade_effects'])} cascade effects")
+                # Check for required categories in cascade effects
+                categories_found = set()
+                for effect in response['cascade_effects']:
+                    if 'commodity' in effect:
+                        # Extract category from commodity name
+                        commodity = effect['commodity'].lower()
+                        if 'oil' in commodity or 'petroleum' in commodity:
+                            categories_found.add('oil')
+                        elif 'semiconductor' in commodity or 'chip' in commodity or 'circuit' in commodity:
+                            categories_found.add('semiconductors')
+                        elif 'energy' in commodity or 'gas' in commodity or 'lng' in commodity:
+                            categories_found.add('energy')
+                print(f"   Categories found in cascade effects: {list(categories_found)}")
             if 'total_estimated_cost' in response:
                 print(f"   Total estimated cost: ${response['total_estimated_cost']}B")
         return success
@@ -185,6 +235,30 @@ class AegisAPITester:
         )
         if success and 'rates' in response:
             print(f"   Found rates for {len(response['rates'])} currencies")
+        return success
+
+    def test_news_ru(self):
+        """Test news API for Russia specifically"""
+        success, response = self.run_test(
+            "Russia News with Sentiment",
+            "GET",
+            "api/news/RU",
+            200
+        )
+        if success:
+            if 'articles' in response:
+                print(f"   Found {len(response['articles'])} news articles for Russia")
+                # Check for sentiment analysis
+                if response['articles']:
+                    first_article = response['articles'][0]
+                    if 'sentiment' in first_article and 'compound_score' in first_article:
+                        print(f"✅ Sentiment analysis working: {first_article['sentiment']} ({first_article['compound_score']})")
+                    else:
+                        print("❌ Missing sentiment analysis in articles")
+                if 'volatility_score' in response:
+                    print(f"   Volatility score: {response['volatility_score']}")
+                if 'warning_level' in response:
+                    print(f"   Warning level: {response['warning_level']}")
         return success
 
     def test_news(self, country_code="US"):
@@ -302,12 +376,18 @@ def main():
     
     print("\n⚡ TESTING SIMULATION & EXTERNAL APIs...")
     
-    # Test simulation
+    # Test simulation - CN comprehensive
     tester.test_simulate_strike("CN")  # China as specified in requirements
+    
+    # Test simulation - SA with oil filter
+    tester.test_simulate_strike_sa_oil()
     
     # Test external APIs
     tester.test_fx_rates()
     tester.test_news("CN")
+    
+    # Test Russia news specifically for sentiment
+    tester.test_news_ru()
     
     print("\n📋 TESTING WATCHLIST (Protected Routes)...")
     

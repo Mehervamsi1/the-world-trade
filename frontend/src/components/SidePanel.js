@@ -206,7 +206,7 @@ export default function SidePanel({ country, isOpen, onClose, currency, fxRate, 
               <TabsContent value="commodities" className="p-4 mt-0">
                 <h3 className="text-xs text-gray-500 uppercase tracking-wider font-mono mb-3">Commodity Exposure</h3>
                 {country.commodities && Object.entries(country.commodities).map(([key, value]) => {
-                  const colors = { energy: "#ff3b30", semiconductors: "#00f3ff", grain: "#ffcc00", metals: "#007aff" };
+                  const colors = { oil: "#ff6b00", energy: "#ff3b30", semiconductors: "#00f3ff", grain: "#ffcc00", metals: "#007aff", vehicles: "#a855f7", pharma: "#34d399", tech: "#ec4899" };
                   return (
                     <div key={key} className="mb-3">
                       <div className="flex items-center justify-between mb-1">
