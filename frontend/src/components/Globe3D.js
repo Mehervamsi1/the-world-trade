@@ -223,31 +223,36 @@ export default function Globe3D({
     // Raycaster for click/hover on polygons
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
+    const GLOBE_RADIUS = 100; // three-globe default
 
-    const getCountryFromIntersection = (intersect) => {
-      // Walk up the hierarchy to find the polygon Group
-      let obj = intersect.object;
-      while (obj) {
-        if (obj.__globeObjType === "polygon" && obj.__data) {
-          const feat = obj.__data.data;
-          if (feat) {
-            // Skip side-face meshes: only accept the cap mesh (first Mesh child of the Group)
-            const meshChildren = obj.children.filter(c => c.type === "Mesh");
-            if (meshChildren.length > 1 && intersect.object !== meshChildren[0]) {
-              return null; // Side mesh hit — skip to next intersection
-            }
-            const ref = countryFeaturesRef.current;
-            if (ref) {
-              const id = feat.id || feat.properties?.["ISO_A3"];
-              const iso3 = ref.numericToIso3[id] || id;
-              const iso2 = ISO3_TO_2[iso3];
-              return { iso2, iso3, feat };
-            }
-          }
+    // Convert 3D intersection point to lat/lng, accounting for globe rotation
+    const pointToGeo = (point) => {
+      // Ensure world matrix is up-to-date before converting
+      globe.updateMatrixWorld(true);
+      const local = point.clone();
+      globe.worldToLocal(local);
+      const r = local.length();
+      const lat = Math.asin(Math.max(-1, Math.min(1, local.y / r))) * (180 / Math.PI);
+      const lng = Math.atan2(local.x, local.z) * (180 / Math.PI);
+      return { lat, lng };
+    };
+
+    // Find nearest country from geo coords using haversine-like distance
+    const findNearestCountry = (lat, lng) => {
+      let bestCode = null;
+      let bestDist = Infinity;
+      for (const [code, data] of Object.entries(COUNTRY_POSITIONS)) {
+        const dLat = lat - data.lat;
+        const dLng = lng - data.lng;
+        // Simple angular distance (approximate, sufficient for nearest-neighbor)
+        const dist = dLat * dLat + dLng * dLng * Math.cos(lat * Math.PI / 180) * Math.cos(lat * Math.PI / 180);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestCode = code;
         }
-        obj = obj.parent;
       }
-      return null;
+      // Threshold: if nearest country is > 20 degrees away, likely ocean
+      return bestDist < 400 ? bestCode : null;
     };
 
     const doRaycast = (e) => {
@@ -255,7 +260,18 @@ export default function Globe3D({
       mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(mouse, camera);
+      // Ensure matrices are current for accurate intersection
+      globe.updateMatrixWorld(true);
       return raycaster.intersectObjects(globe.children, true);
+    };
+
+    const getCountryFromClick = (e) => {
+      const intersects = doRaycast(e);
+      if (intersects.length === 0) return null;
+      // Use only the FIRST (closest) intersection — always the near side of the globe
+      const hit = intersects[0];
+      const geo = pointToGeo(hit.point);
+      return findNearestCountry(geo.lat, geo.lng);
     };
 
     // Click handler
@@ -263,35 +279,24 @@ export default function Globe3D({
     const onMouseDown = (e) => { mouseDownPos = { x: e.clientX, y: e.clientY }; };
     const onClick = (e) => {
       if (mouseDownPos && (Math.abs(e.clientX - mouseDownPos.x) > 5 || Math.abs(e.clientY - mouseDownPos.y) > 5)) return;
-      const intersects = doRaycast(e);
-      for (const intersect of intersects) {
-        const country = getCountryFromIntersection(intersect);
-        if (country?.iso2 && propsRef.current.onCountryClick) {
-          autoRotateRef.current = false;
-          propsRef.current.onCountryClick(country.iso2);
-          return;
-        }
+      const countryCode = getCountryFromClick(e);
+      if (countryCode && propsRef.current.onCountryClick) {
+        autoRotateRef.current = false;
+        propsRef.current.onCountryClick(countryCode);
       }
     };
 
     // Hover handler
     const onHover = (e) => {
-      const intersects = doRaycast(e);
-      let found = false;
-      for (const intersect of intersects) {
-        const country = getCountryFromIntersection(intersect);
-        if (country?.iso2) {
-          container.style.cursor = "pointer";
-          const name = COUNTRY_POSITIONS[country.iso2]?.name || country.iso3;
-          if (tooltipEl) {
-            tooltipEl.textContent = `${name} (${country.iso2})`;
-            tooltipEl.style.display = "block";
-          }
-          found = true;
-          break;
+      const countryCode = getCountryFromClick(e);
+      if (countryCode) {
+        container.style.cursor = "pointer";
+        const name = COUNTRY_POSITIONS[countryCode]?.name || countryCode;
+        if (tooltipEl) {
+          tooltipEl.textContent = `${name} (${countryCode})`;
+          tooltipEl.style.display = "block";
         }
-      }
-      if (!found) {
+      } else {
         container.style.cursor = propsRef.current.isStrikeMode ? "crosshair" : "default";
         if (tooltipEl) tooltipEl.style.display = "none";
       }
