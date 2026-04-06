@@ -1,44 +1,56 @@
-# Aegis Globe - PRD
+# Aegis Globe - Global Trade & Geopolitical Impact Simulator
 
 ## Original Problem Statement
-Build "Aegis Globe" - a Global Trade & Geopolitical Impact Simulator. 3D interactive globe for high-frequency traders and geopolitical analysts visualizing trade disruption cascade effects.
+Architect a high-end, real-time "Global Trade & Geopolitical Impact Simulator" named Aegis Globe. 3D interactive globe with "Neon-Noir" dark theme visualizing ripple effects of "hits" (war, sanctions) on countries, calculating direct/indirect economic costs. Features weighted dependency graph for supply chain contagion, commodity heatmaps, and real-time sentiment analysis via news API.
+
+## Tech Stack
+- Frontend: React, Three.js, three-globe, Tailwind CSS, Framer Motion, Shadcn UI
+- Backend: FastAPI, MongoDB (via pymongo), VADER Sentiment Analysis
+- 3D: three-globe for country polygon rendering, THREE.Raycaster for click detection
+
+## What's Implemented
+- Full FastAPI backend with trade/strike simulation, cascade logic, news sentiment, FX rates, bottlenecks
+- 40 nations, 90 trade routes across 9 commodity categories (All, Oil, Gas/LNG, Chips, Grain, Metals, Pharma, Vehicles, Tech)
+- 3D Globe with precise country borders using three-globe + TopoJSON (world-atlas@2)
+- Unique colors for every country on the globe
+- Manual raycasting for country click/hover detection (opens SidePanel)
+- Strike mode simulation with cascade effects
+- Ctrl+K country search overlay
+- News ticker with sentiment analysis
+- TopBar with commodity toggles, timeline selector, currency switcher
+- Auth/Login/Watchlist fully removed per user request
+
+## Key API Endpoints
+- GET /api/countries - Fetch all 40 countries
+- GET /api/countries/{code} - Fetch single country details
+- GET /api/trade-routes - Fetch 90 trade routes (filterable by category/country)
+- POST /api/simulate/strike - Run strike simulation with cascade effects
+- GET /api/news/{code} - Fetch news with sentiment analysis
+- GET /api/bottlenecks - Fetch 6 strategic chokepoints
+- GET /api/fx/rates - Fetch FX rates
+- GET /api/commodities - Fetch 8 commodity categories
 
 ## Architecture
-- **Frontend**: React + Vanilla Three.js (3D globe), Framer Motion, Tailwind CSS, Shadcn UI
-- **Backend**: FastAPI + MongoDB
-- **APIs**: World News API (sentiment w/ fallback), Alpha Vantage (FX), VADER Sentiment
-- **Auth**: JWT-based custom authentication
+```
+/app/
+  backend/
+    server.py (FastAPI + all endpoints + in-memory data)
+  frontend/src/
+    App.js (Main layout, state management)
+    components/
+      Globe3D.js (three-globe, raycasting)
+      TopBar.js (Commodity toggles, strike mode, search)
+      SidePanel.js (Country analytics)
+      SimulationPanel.js (Strike simulation results)
+      NewsTicker.js (Live sentiment news)
+      CountrySearch.js (Ctrl+K overlay)
+    lib/api.js (API client)
+    data/countries.js, coastlines.js
+```
 
-## What's Been Implemented (2026-04-06)
-- [x] 3D globe with **40 countries**, **90 trade routes**, **8 commodity categories**
-- [x] Continent coastlines (North/South America, Europe, Africa, Asia, Australia + islands)
-- [x] Country markers with always-visible labels, glow effects, invisible hitboxes
-- [x] Trade route arcs colored by category (Oil: orange, Gas: red, Chips: cyan, etc.)
-- [x] Strike simulation engine with cascade + second-order + bottleneck effects
-- [x] Side panel (glassmorphism) with Trade/Commodities/News tabs
-- [x] 8 commodity categories: Oil, Gas/LNG, Semiconductors, Grain, Metals, Vehicles, Pharma, Tech
-- [x] Country search with Ctrl+K keyboard shortcut
-- [x] JWT auth (register/login) with user menu
-- [x] Watchlist CRUD for trade routes
-- [x] News sentiment analysis with VADER + fallback mock data
-- [x] Alpha Vantage FX integration with caching
-- [x] 6 bottleneck markers (Suez, Hormuz, Malacca, Panama, Taiwan Strait, Bosporus)
-- [x] LIVE INTEL news ticker with sentiment coloring
-- [x] Dynamic route legend (category-specific when filtered)
-- [x] Multi-timeline support (1W/1M/1Y)
-- [x] Multi-currency conversion
+## Upcoming Tasks (P1)
+- Ensure trade arc rendering on top of polygon layer remains stable
+- Implement "Bottleneck Index" (Suez Canal / Strait of Hormuz) cascade logic for "Bullseye" effect
 
-## Prioritized Backlog
-### P1
-- Real GeoJSON country boundaries (filled polygons instead of point markers)
-- Live trade data from UN Comtrade API
-- Animated marching ants on trade arcs
-- WebSocket for real-time news updates
-
-### P2
-- Country comparison mode
-- Simulation history & replay
-- Export reports (PDF/CSV)
-- Mobile responsive layout
-- Advanced LLM-powered sentiment analysis
-- Portfolio risk mode
+## Future Tasks (P2)
+- Aviationstack (Flight) + OpenSeaMap (Maritime) real-time logistics mapping
