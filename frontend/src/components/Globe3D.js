@@ -1,25 +1,51 @@
 import React, { useRef, useEffect } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls";
+import ThreeGlobe from "three-globe";
+import * as topojson from "topojson-client";
 import { COUNTRY_POSITIONS, latLngToVector3, generateArcPoints } from "@/data/countries";
-import { COASTLINES, MINOR_COASTLINES } from "@/data/coastlines";
 
-const GLOBE_RADIUS = 2;
-const ROUTE_COLORS = {
-  air: "#00f3ff",
-  sea: "#007aff",
-  road: "#ffcc00",
+// Unique color for each country - vibrant Neon-Noir palette
+const COUNTRY_COLORS = {
+  US: "#1b3a6b", CN: "#6b1b2e", DE: "#2a5c3a", JP: "#5c2a6b", GB: "#1b4a6b",
+  IN: "#6b4a1b", FR: "#2a3a6b", KR: "#4a2a6b", BR: "#3a6b1b", CA: "#2a4a5c",
+  AU: "#6b3a1b", RU: "#1b3a5c", SA: "#6b5c1b", SG: "#1b5c5c", AE: "#5c4a1b",
+  TW: "#3a1b6b", MX: "#5c3a1b", NL: "#1b4a5c", TR: "#6b2a2a", EG: "#6b5a2a",
+  IT: "#2a6b4a", ES: "#6b2a4a", PL: "#3a3a6b", SE: "#1b5c6b", NO: "#2a6b6b",
+  CH: "#4a5c3a", ID: "#5c2a3a", TH: "#2a5c4a", VN: "#4a1b3a", MY: "#2a5c3a",
+  PH: "#4a2a4a", ZA: "#3a1b5c", NG: "#5c4a2a", KE: "#2a5c2a", AR: "#4a6b2a",
+  CL: "#1b3a5c", CO: "#5c2a5c", PE: "#2a5c5c", IL: "#5c5c2a", QA: "#6b4a3a",
+  PK: "#4a2a6b", BD: "#6b4a2a", NZ: "#1b6b4a", UA: "#3a5c5c", IR: "#6b3a1b",
+  IQ: "#5c2a1b",
 };
+
+// Fallback colors for countries not in our list - by region
+const REGION_COLORS = {
+  "Africa": "#2a2a1b",
+  "Americas": "#1b2a2a",
+  "Asia": "#2a1b2a",
+  "Europe": "#1b2530",
+  "Oceania": "#2a2a24",
+};
+
+// ISO Alpha-2 to Alpha-3 mapping for matching
+const ISO2_TO_3 = {
+  US: "USA", CN: "CHN", DE: "DEU", JP: "JPN", GB: "GBR", IN: "IND", FR: "FRA",
+  KR: "KOR", BR: "BRA", CA: "CAN", AU: "AUS", RU: "RUS", SA: "SAU", SG: "SGP",
+  AE: "ARE", TW: "TWN", MX: "MEX", NL: "NLD", TR: "TUR", EG: "EGY", IT: "ITA",
+  ES: "ESP", PL: "POL", SE: "SWE", NO: "NOR", CH: "CHE", ID: "IDN", TH: "THA",
+  VN: "VNM", MY: "MYS", PH: "PHL", ZA: "ZAF", NG: "NGA", KE: "KEN", AR: "ARG",
+  CL: "CHL", CO: "COL", PE: "PER", IL: "ISR", QA: "QAT", PK: "PAK", BD: "BGD",
+  NZ: "NZL", UA: "UKR", IR: "IRN", IQ: "IRQ",
+};
+
+const ISO3_TO_2 = Object.fromEntries(Object.entries(ISO2_TO_3).map(([k, v]) => [v, k]));
+
 const CATEGORY_COLORS = {
-  oil: "#ff6b00",
-  energy: "#ff3b30",
-  semiconductors: "#00f3ff",
-  grain: "#ffcc00",
-  metals: "#007aff",
-  vehicles: "#a855f7",
-  pharma: "#34d399",
-  tech: "#ec4899",
+  oil: "#ff6b00", energy: "#ff3b30", semiconductors: "#00f3ff", grain: "#ffcc00",
+  metals: "#007aff", vehicles: "#a855f7", pharma: "#34d399", tech: "#ec4899",
 };
+const ROUTE_TYPE_COLORS = { air: "#00f3ff", sea: "#007aff", road: "#ffcc00" };
 
 export default function Globe3D({
   tradeRoutes = [],
@@ -33,366 +59,308 @@ export default function Globe3D({
   affectedCountries = [],
 }) {
   const containerRef = useRef(null);
-  const sceneRef = useRef(null);
-  const cameraRef = useRef(null);
+  const globeObjRef = useRef(null);
   const rendererRef = useRef(null);
-  const markersRef = useRef({});
-  const arcsGroupRef = useRef(null);
-  const raycasterRef = useRef(new THREE.Raycaster());
-  const mouseRef = useRef(new THREE.Vector2());
-  const hoveredRef = useRef(null);
-  const labelRef = useRef(null);
-  const autoRotateRef = useRef(true);
   const frameRef = useRef(null);
+  const autoRotateRef = useRef(true);
+  const countryFeaturesRef = useRef(null);
 
   const propsRef = useRef({ onCountryClick, isStrikeMode, selectedCountry, struckCountry, affectedCountries, tradeRoutes, commodityFilter });
   useEffect(() => {
     propsRef.current = { onCountryClick, isStrikeMode, selectedCountry, struckCountry, affectedCountries, tradeRoutes, commodityFilter };
   });
 
+  // Initial setup
   useEffect(() => {
     if (!containerRef.current) return;
     const container = containerRef.current;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#060608");
-    sceneRef.current = scene;
+    scene.background = new THREE.Color("#050508");
 
-    const camera = new THREE.PerspectiveCamera(45, container.clientWidth / container.clientHeight, 0.1, 100);
-    camera.position.set(0, 1, 5.5);
-    cameraRef.current = camera;
+    const camera = new THREE.PerspectiveCamera(50, container.clientWidth / container.clientHeight, 0.1, 1000);
+    camera.position.set(0, 0, 300);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.2;
     container.appendChild(renderer.domElement);
     rendererRef.current = renderer;
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enablePan = false;
-    controls.minDistance = 3;
-    controls.maxDistance = 10;
+    controls.minDistance = 150;
+    controls.maxDistance = 500;
     controls.enableDamping = true;
     controls.dampingFactor = 0.05;
     controls.rotateSpeed = 0.5;
 
     // Lights
-    scene.add(new THREE.AmbientLight(0x334455, 0.3));
-    const sunLight = new THREE.DirectionalLight(0xffffff, 0.4);
-    sunLight.position.set(5, 3, 5);
-    scene.add(sunLight);
-    const cyanLight = new THREE.PointLight(0x00f3ff, 0.2, 20);
-    cyanLight.position.set(-5, 2, -3);
-    scene.add(cyanLight);
+    scene.add(new THREE.AmbientLight(0x334455, 1.0));
+    const dLight = new THREE.DirectionalLight(0xffffff, 0.6);
+    dLight.position.set(200, 100, 200);
+    scene.add(dLight);
+    const dLight2 = new THREE.DirectionalLight(0x005566, 0.3);
+    dLight2.position.set(-200, -100, -200);
+    scene.add(dLight2);
 
-    // Stars - layered for depth
-    for (let layer = 0; layer < 2; layer++) {
-      const count = layer === 0 ? 4000 : 2000;
-      const size = layer === 0 ? 0.1 : 0.2;
-      const minR = layer === 0 ? 25 : 40;
-      const starGeo = new THREE.BufferGeometry();
-      const positions = new Float32Array(count * 3);
-      for (let i = 0; i < count * 3; i += 3) {
-        const r = minR + Math.random() * 40;
-        const theta = Math.random() * Math.PI * 2;
-        const phi = Math.acos(2 * Math.random() - 1);
-        positions[i] = r * Math.sin(phi) * Math.cos(theta);
-        positions[i + 1] = r * Math.sin(phi) * Math.sin(theta);
-        positions[i + 2] = r * Math.cos(phi);
-      }
-      starGeo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-      scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({
-        color: layer === 0 ? 0xaabbcc : 0xffffff,
-        size, transparent: true, opacity: layer === 0 ? 0.4 : 0.7,
-        sizeAttenuation: true,
-      })));
+    // Stars
+    const starGeo = new THREE.BufferGeometry();
+    const starPos = new Float32Array(8000 * 3);
+    for (let i = 0; i < 8000 * 3; i += 3) {
+      const r = 500 + Math.random() * 500;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      starPos[i] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i + 1] = r * Math.sin(phi) * Math.sin(theta);
+      starPos[i + 2] = r * Math.cos(phi);
     }
+    starGeo.setAttribute("position", new THREE.BufferAttribute(starPos, 3));
+    scene.add(new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xaaccee, size: 0.8, transparent: true, opacity: 0.5 })));
 
-    // Globe sphere - dark with subtle color
-    const globeGeo = new THREE.SphereGeometry(GLOBE_RADIUS, 96, 96);
-    const globeMat = new THREE.MeshPhongMaterial({
-      color: "#080c10",
-      emissive: "#030508",
-      specular: "#112233",
-      shininess: 8,
-      transparent: true,
-      opacity: 0.97,
-    });
-    scene.add(new THREE.Mesh(globeGeo, globeMat));
+    // Create Three Globe
+    const globe = new ThreeGlobe({ animateIn: false })
+      .showGlobe(true)
+      .showAtmosphere(true)
+      .atmosphereColor("#006088")
+      .atmosphereAltitude(0.2)
+      .globeMaterial(new THREE.MeshPhongMaterial({
+        color: "#080a0f",
+        emissive: "#030508",
+        specular: "#112233",
+        shininess: 10,
+      }));
 
-    // Subtle grid lines
-    const gridMat = new THREE.LineBasicMaterial({ color: "#0d1a1f", transparent: true, opacity: 0.5 });
-    for (let lat = -60; lat <= 60; lat += 30) {
-      const pts = [];
-      for (let lng = 0; lng <= 360; lng += 3) {
-        const v = latLngToVector3(lat, lng - 180, GLOBE_RADIUS + 0.001);
-        pts.push(new THREE.Vector3(v[0], v[1], v[2]));
-      }
-      scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), gridMat));
-    }
-    for (let lng = -180; lng < 180; lng += 30) {
-      const pts = [];
-      for (let lat = -90; lat <= 90; lat += 3) {
-        const v = latLngToVector3(lat, lng, GLOBE_RADIUS + 0.001);
-        pts.push(new THREE.Vector3(v[0], v[1], v[2]));
-      }
-      scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), gridMat));
-    }
+    scene.add(globe);
+    globeObjRef.current = globe;
 
-    // CONTINENT COASTLINES - the key visual improvement
-    const coastMat = new THREE.LineBasicMaterial({ color: "#1a3040", transparent: true, opacity: 0.7 });
-    const coastGlowMat = new THREE.LineBasicMaterial({ color: "#0a3040", transparent: true, opacity: 0.35 });
-    
-    const drawCoastline = (coords, mat) => {
-      if (!coords || coords.length < 2) return;
-      const pts = coords.map(([lat, lng]) => {
-        const v = latLngToVector3(lat, lng, GLOBE_RADIUS + 0.003);
-        return new THREE.Vector3(v[0], v[1], v[2]);
-      });
-      scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), mat));
-    };
+    // Fetch world GeoJSON data
+    fetch("https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json")
+      .then(res => res.json())
+      .then(worldData => {
+        const countries = topojson.feature(worldData, worldData.objects.countries);
 
-    // Draw all coastlines
-    Object.values(COASTLINES).forEach(coords => {
-      drawCoastline(coords, coastMat);
-      // Slightly larger glow version
-      const glowPts = coords.map(([lat, lng]) => {
-        const v = latLngToVector3(lat, lng, GLOBE_RADIUS + 0.006);
-        return new THREE.Vector3(v[0], v[1], v[2]);
-      });
-      scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(glowPts), coastGlowMat));
-    });
-    MINOR_COASTLINES.forEach(coords => drawCoastline(coords, coastMat));
+        // Map numeric IDs to ISO codes using Natural Earth convention
+        const numericToIso3 = {};
+        // Standard ISO 3166-1 numeric codes
+        const numMap = {
+          "4": "AFG", "8": "ALB", "12": "DZA", "24": "AGO", "32": "ARG", "36": "AUS",
+          "40": "AUT", "48": "BHR", "50": "BGD", "56": "BEL", "68": "BOL", "76": "BRA",
+          "100": "BGR", "104": "MMR", "116": "KHM", "120": "CMR", "124": "CAN", "144": "LKA",
+          "148": "TCD", "152": "CHL", "156": "CHN", "158": "TWN", "170": "COL", "178": "COG",
+          "180": "COD", "188": "CRI", "191": "HRV", "192": "CUB", "196": "CYP", "203": "CZE",
+          "208": "DNK", "218": "ECU", "818": "EGY", "222": "SLV", "231": "ETH", "232": "ERI",
+          "233": "EST", "246": "FIN", "250": "FRA", "266": "GAB", "268": "GEO", "276": "DEU",
+          "288": "GHA", "300": "GRC", "320": "GTM", "324": "GIN", "328": "GUY", "332": "HTI",
+          "340": "HND", "348": "HUN", "352": "ISL", "356": "IND", "360": "IDN", "364": "IRN",
+          "368": "IRQ", "372": "IRL", "376": "ISR", "380": "ITA", "384": "CIV", "388": "JAM",
+          "392": "JPN", "398": "KAZ", "400": "JOR", "404": "KEN", "408": "PRK", "410": "KOR",
+          "414": "KWT", "417": "KGZ", "418": "LAO", "422": "LBN", "426": "LSO", "428": "LVA",
+          "430": "LBR", "434": "LBY", "440": "LTU", "442": "LUX", "450": "MDG", "454": "MWI",
+          "458": "MYS", "466": "MLI", "478": "MRT", "484": "MEX", "496": "MNG", "498": "MDA",
+          "504": "MAR", "508": "MOZ", "512": "OMN", "516": "NAM", "524": "NPL", "528": "NLD",
+          "540": "NCL", "548": "VUT", "554": "NZL", "558": "NIC", "562": "NER", "566": "NGA",
+          "578": "NOR", "586": "PAK", "591": "PAN", "598": "PNG", "600": "PRY", "604": "PER",
+          "608": "PHL", "616": "POL", "620": "PRT", "630": "PRI", "634": "QAT", "642": "ROU",
+          "643": "RUS", "646": "RWA", "682": "SAU", "686": "SEN", "688": "SRB", "694": "SLE",
+          "702": "SGP", "703": "SVK", "704": "VNM", "705": "SVN", "706": "SOM", "710": "ZAF",
+          "716": "ZWE", "724": "ESP", "728": "SSD", "729": "SDN", "740": "SUR", "748": "SWZ",
+          "752": "SWE", "756": "CHE", "760": "SYR", "762": "TJK", "764": "THA", "768": "TGO",
+          "780": "TTO", "784": "ARE", "788": "TUN", "792": "TUR", "795": "TKM", "800": "UGA",
+          "804": "UKR", "807": "MKD", "826": "GBR", "834": "TZA", "840": "USA", "854": "BFA",
+          "858": "URY", "860": "UZB", "862": "VEN", "887": "YEM", "894": "ZMB",
+          "10": "ATA", "-99": "XXX", "275": "PSE", "732": "ESH",
+        };
+        Object.entries(numMap).forEach(([num, iso3]) => { numericToIso3[num] = iso3; });
 
-    // Atmosphere - double layer for richer glow
-    const atmosVS = `varying vec3 vNormal; void main() { vNormal = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-    const atmosFS = `varying vec3 vNormal; void main() { float i = pow(0.6 - dot(vNormal, vec3(0,0,1.0)), 2.0); gl_FragColor = vec4(0.0, 0.85, 1.0, 1.0) * i * 0.5; }`;
-    const atmosFS2 = `varying vec3 vNormal; void main() { float i = pow(0.55 - dot(vNormal, vec3(0,0,1.0)), 3.0); gl_FragColor = vec4(0.0, 0.4, 1.0, 1.0) * i * 0.3; }`;
-    scene.add(new THREE.Mesh(
-      new THREE.SphereGeometry(GLOBE_RADIUS * 1.08, 64, 64),
-      new THREE.ShaderMaterial({ vertexShader: atmosVS, fragmentShader: atmosFS, blending: THREE.AdditiveBlending, side: THREE.BackSide, transparent: true })
-    ));
-    scene.add(new THREE.Mesh(
-      new THREE.SphereGeometry(GLOBE_RADIUS * 1.15, 64, 64),
-      new THREE.ShaderMaterial({ vertexShader: atmosVS, fragmentShader: atmosFS2, blending: THREE.AdditiveBlending, side: THREE.BackSide, transparent: true })
-    ));
+        // Color each country
+        const getCountryColor = (feature) => {
+          const id = feature.id || feature.properties?.["ISO_A3"];
+          const iso3 = numericToIso3[id] || id;
+          const iso2 = ISO3_TO_2[iso3];
 
-    // COUNTRY MARKERS - with labels and glow
-    const markers = {};
-    const createLabel = (text, color) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 160; canvas.height = 48;
-      const ctx = canvas.getContext("2d");
-      ctx.font = "bold 24px 'JetBrains Mono', Consolas, monospace";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 8;
-      ctx.fillStyle = color;
-      ctx.fillText(text, 80, 24);
-      ctx.fillText(text, 80, 24); // double draw for brightness
-      const texture = new THREE.CanvasTexture(canvas);
-      const mat = new THREE.SpriteMaterial({ map: texture, transparent: true, opacity: 0.85, depthTest: false });
-      const sprite = new THREE.Sprite(mat);
-      sprite.scale.set(0.4, 0.12, 1);
-      sprite.position.set(0, 0.14, 0);
-      return sprite;
-    };
+          const { selectedCountry: sc, struckCountry: stc, affectedCountries: ac } = propsRef.current;
 
-    const createGlow = (color, size) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 64; canvas.height = 64;
-      const ctx = canvas.getContext("2d");
-      const grad = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
-      grad.addColorStop(0, color);
-      grad.addColorStop(0.2, color + "aa");
-      grad.addColorStop(0.5, color + "33");
-      grad.addColorStop(1, "transparent");
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 64, 64);
-      const texture = new THREE.CanvasTexture(canvas);
-      const mat = new THREE.SpriteMaterial({ map: texture, transparent: true, opacity: 0.7, blending: THREE.AdditiveBlending, depthTest: false });
-      const sprite = new THREE.Sprite(mat);
-      sprite.scale.set(size, size, 1);
-      return sprite;
-    };
+          if (iso2 && stc === iso2) return "#551111";
+          if (iso2 && ac && ac.includes(iso2)) return "#331111";
+          if (iso2 && sc === iso2) return "#0a2a35";
 
-    Object.entries(COUNTRY_POSITIONS).forEach(([code, data]) => {
-      const pos = latLngToVector3(data.lat, data.lng, GLOBE_RADIUS + 0.018);
-      const group = new THREE.Group();
-      group.position.set(pos[0], pos[1], pos[2]);
-      group.userData = { code, name: data.name };
+          if (iso2 && COUNTRY_COLORS[iso2]) return COUNTRY_COLORS[iso2];
 
-      // Hitbox
-      const hitbox = new THREE.Mesh(
-        new THREE.SphereGeometry(0.16, 12, 12),
-        new THREE.MeshBasicMaterial({ visible: false })
-      );
-      hitbox.userData = { code, name: data.name, isHitbox: true };
-      group.add(hitbox);
+          // Assign a consistent color based on ID hash
+          const hash = (id || "0").split("").reduce((a, c) => a + c.charCodeAt(0), 0);
+          const hue = (hash * 137) % 360;
+          const r = Math.floor(25 + 40 * Math.abs(Math.sin(hue * 0.017)));
+          const g = Math.floor(25 + 40 * Math.abs(Math.sin(hue * 0.017 + 2)));
+          const b = Math.floor(25 + 40 * Math.abs(Math.sin(hue * 0.017 + 4)));
+          return `rgb(${r},${g},${b})`;
+        };
 
-      // Glow
-      const glow = createGlow("#00f3ff", 0.3);
-      group.add(glow);
+        // Set polygon properties separately to avoid chain breakage
+        globe.polygonCapColor(feat => getCountryColor(feat));
+        globe.polygonSideColor(() => "rgba(0, 40, 55, 0.8)");
+        globe.polygonStrokeColor(() => "#0d4a5a");
+        globe.polygonAltitude(feat => {
+            const id = feat.id || "";
+            const iso3 = numericToIso3[id] || id;
+            const iso2 = ISO3_TO_2[iso3];
+            const { selectedCountry: sc, struckCountry: stc } = propsRef.current;
+            if (iso2 && (sc === iso2 || stc === iso2)) return 0.02;
+            return 0.006;
+        });
+        globe.polygonsData(countries.features);
 
-      // Dot
-      const dot = new THREE.Mesh(
-        new THREE.SphereGeometry(0.05, 16, 16),
-        new THREE.MeshBasicMaterial({ color: "#00f3ff" })
-      );
-      group.add(dot);
+        // Store features + mapping for raycasting
+        countryFeaturesRef.current = { features: countries.features, numericToIso3 };
+      })
+      .catch(err => console.error("Failed to load world data:", err));
 
-      // Ring
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.065, 0.08, 32),
-        new THREE.MeshBasicMaterial({ color: "#00f3ff", transparent: true, opacity: 0.6, side: THREE.DoubleSide })
-      );
-      group.add(ring);
-
-      // Label
-      const label = createLabel(code, "#00f3ff");
-      group.add(label);
-
-      scene.add(group);
-      markers[code] = { group, dot, ring, hitbox, glow, label };
-    });
-    markersRef.current = markers;
-
-    // Arcs group
-    const arcsGroup = new THREE.Group();
-    scene.add(arcsGroup);
-    arcsGroupRef.current = arcsGroup;
-
-    // Bottleneck markers
-    bottlenecks.forEach(bn => {
-      const pos = latLngToVector3(bn.lat, bn.lng, GLOBE_RADIUS + 0.015);
-      const group = new THREE.Group();
-      group.position.set(pos[0], pos[1], pos[2]);
-      
-      const diamond = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.05, 0),
-        new THREE.MeshBasicMaterial({ color: "#ff3b30", transparent: true, opacity: 0.9 })
-      );
-      group.add(diamond);
-
-      const bnGlow = createGlow("#ff3b30", 0.2);
-      group.add(bnGlow);
-
-      group.userData = { type: "bottleneck", name: bn.name, risk: bn.risk_score, trade: bn.daily_trade_value };
-      scene.add(group);
-    });
-
-    // Tooltip label
+    // Tooltip
     const tooltipEl = document.createElement("div");
-    tooltipEl.style.cssText = "position:absolute;padding:6px 12px;font-size:12px;font-family:'JetBrains Mono',monospace;color:#00f3ff;pointer-events:none;display:none;z-index:10;white-space:nowrap;background:rgba(0,0,0,0.7);border:1px solid rgba(0,243,255,0.3);backdrop-filter:blur(8px);";
+    tooltipEl.style.cssText = "position:absolute;padding:6px 12px;font-size:12px;font-family:'JetBrains Mono',monospace;color:#00f3ff;pointer-events:none;display:none;z-index:10;white-space:nowrap;background:rgba(0,0,0,0.8);border:1px solid rgba(0,243,255,0.3);backdrop-filter:blur(8px);";
     container.appendChild(tooltipEl);
-    labelRef.current = tooltipEl;
 
-    // Events
-    const onMouseMove = (e) => {
-      const rect = container.getBoundingClientRect();
-      mouseRef.current.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      mouseRef.current.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    // Raycaster for click/hover on polygons
+    const raycaster = new THREE.Raycaster();
+    const mouse = new THREE.Vector2();
+
+    const getCountryFromIntersection = (intersect) => {
+      // Walk up the hierarchy to find the mesh with __data (three-globe stores feature data)
+      let obj = intersect.object;
+      while (obj) {
+        if (obj.__data) {
+          const feat = obj.__data;
+          const ref = countryFeaturesRef.current;
+          if (ref) {
+            const id = feat.id || feat.properties?.["ISO_A3"];
+            const iso3 = ref.numericToIso3[id] || id;
+            const iso2 = ISO3_TO_2[iso3];
+            return { iso2, iso3, feat };
+          }
+        }
+        if (obj.__globeObjType === "polygon") {
+          // Try getting data from the parent group
+          const parentData = obj.parent?.__data || obj.__data;
+          if (parentData) {
+            const ref = countryFeaturesRef.current;
+            if (ref) {
+              const id = parentData.id || parentData.properties?.["ISO_A3"];
+              const iso3 = ref.numericToIso3[id] || id;
+              const iso2 = ISO3_TO_2[iso3];
+              return { iso2, iso3, feat: parentData };
+            }
+          }
+        }
+        obj = obj.parent;
+      }
+      return null;
     };
-    const onClick = (e) => {
+
+    const doRaycast = (e) => {
       const rect = container.getBoundingClientRect();
-      const mouse = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      raycasterRef.current.setFromCamera(mouse, camera);
-      const hitboxes = Object.values(markersRef.current).map(m => m.hitbox);
-      const intersects = raycasterRef.current.intersectObjects(hitboxes);
-      if (intersects.length > 0) {
-        const code = intersects[0].object.parent.userData.code;
-        autoRotateRef.current = false;
-        if (propsRef.current.onCountryClick) propsRef.current.onCountryClick(code);
-      } else {
-        autoRotateRef.current = true;
+      mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+      mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(mouse, camera);
+      return raycaster.intersectObjects(globe.children, true);
+    };
+
+    // Click handler
+    let mouseDownPos = null;
+    const onMouseDown = (e) => { mouseDownPos = { x: e.clientX, y: e.clientY }; };
+    const onClick = (e) => {
+      // Ignore drag movements
+      if (mouseDownPos && (Math.abs(e.clientX - mouseDownPos.x) > 5 || Math.abs(e.clientY - mouseDownPos.y) > 5)) return;
+      const intersects = doRaycast(e);
+      for (const intersect of intersects) {
+        const country = getCountryFromIntersection(intersect);
+        if (country?.iso2 && propsRef.current.onCountryClick) {
+          autoRotateRef.current = false;
+          propsRef.current.onCountryClick(country.iso2);
+          return;
+        }
+      }
+    };
+
+    // Hover handler
+    const onHover = (e) => {
+      const intersects = doRaycast(e);
+      let found = false;
+      for (const intersect of intersects) {
+        const country = getCountryFromIntersection(intersect);
+        if (country?.iso2) {
+          container.style.cursor = "pointer";
+          const name = COUNTRY_POSITIONS[country.iso2]?.name || country.iso3;
+          if (tooltipEl) {
+            tooltipEl.textContent = `${name} (${country.iso2})`;
+            tooltipEl.style.display = "block";
+          }
+          found = true;
+          break;
+        }
+      }
+      if (!found) {
+        container.style.cursor = propsRef.current.isStrikeMode ? "crosshair" : "default";
+        if (tooltipEl) tooltipEl.style.display = "none";
+      }
+    };
+
+    renderer.domElement.addEventListener("mousedown", onMouseDown);
+    renderer.domElement.addEventListener("click", onClick);
+    renderer.domElement.addEventListener("mousemove", onHover);
+
+    // Labels for key countries
+    const labelData = Object.entries(COUNTRY_POSITIONS)
+      .filter(([code]) => Object.keys(COUNTRY_COLORS).includes(code))
+      .map(([code, data]) => ({
+        lat: data.lat,
+        lng: data.lng,
+        text: code,
+        size: 0.7,
+        color: "#00e0f0",
+      }));
+
+    globe
+      .labelsData(labelData)
+      .labelText("text")
+      .labelSize("size")
+      .labelColor("color")
+      .labelDotRadius(0.4)
+      .labelDotOrientation(() => "bottom")
+      .labelAltitude(0.01)
+      .labelResolution(3);
+
+    // Bottleneck points
+    const bnData = bottlenecks.map(bn => ({
+      lat: bn.lat,
+      lng: bn.lng,
+      size: 0.6,
+      color: "#ff3b30",
+      name: bn.name,
+    }));
+    globe
+      .pointsData(bnData)
+      .pointLat("lat")
+      .pointLng("lng")
+      .pointColor("color")
+      .pointAltitude(0.02)
+      .pointRadius("size");
+
+    // Track mouse for tooltip position
+    const onMouseMove = (e) => {
+      if (tooltipEl && tooltipEl.style.display === "block") {
+        tooltipEl.style.left = `${e.clientX + 15}px`;
+        tooltipEl.style.top = `${e.clientY - 10}px`;
       }
     };
     container.addEventListener("mousemove", onMouseMove);
-    container.addEventListener("click", onClick);
 
-    // Animation loop
-    const clock = new THREE.Clock();
+    // Animation
     const animate = () => {
       frameRef.current = requestAnimationFrame(animate);
-      const elapsed = clock.getElapsedTime();
       controls.update();
-
       if (autoRotateRef.current) {
-        camera.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), 0.0006);
-        camera.lookAt(0, 0, 0);
+        globe.rotation.y += 0.001;
       }
-
-      // Hover
-      raycasterRef.current.setFromCamera(mouseRef.current, camera);
-      const hitboxes = Object.values(markersRef.current).map(m => m.hitbox);
-      const intersects = raycasterRef.current.intersectObjects(hitboxes);
-      if (intersects.length > 0) {
-        const obj = intersects[0].object;
-        const code = obj.parent.userData.code;
-        const name = obj.parent.userData.name;
-        if (hoveredRef.current !== code) {
-          hoveredRef.current = code;
-          container.style.cursor = "pointer";
-          tooltipEl.textContent = `${name} (${code})`;
-          tooltipEl.style.display = "block";
-        }
-        const vector = obj.parent.position.clone().project(camera);
-        const x = (vector.x * 0.5 + 0.5) * container.clientWidth;
-        const y = (-vector.y * 0.5 + 0.5) * container.clientHeight;
-        tooltipEl.style.left = `${x + 18}px`;
-        tooltipEl.style.top = `${y - 12}px`;
-      } else {
-        if (hoveredRef.current) {
-          hoveredRef.current = null;
-          container.style.cursor = propsRef.current.isStrikeMode ? "crosshair" : "default";
-          tooltipEl.style.display = "none";
-        }
-      }
-
-      // Animate markers
-      Object.entries(markersRef.current).forEach(([code, m]) => {
-        const { selectedCountry: sc, struckCountry: stc, affectedCountries: ac } = propsRef.current;
-        const isSelected = sc === code;
-        const isStruck = stc === code || (ac && ac.includes(code));
-        const isHovered = hoveredRef.current === code;
-
-        const color = isStruck ? "#ff3b30" : isSelected ? "#00f3ff" : "#00f3ff";
-        m.dot.material.color.set(color);
-        m.ring.material.color.set(color);
-        
-        const scale = isHovered ? 1.6 : isSelected ? 1.4 : 1;
-        m.dot.scale.setScalar(scale);
-        m.ring.rotation.z += 0.01;
-        
-        // Glow pulse
-        const glowScale = isHovered ? 0.5 : isSelected ? 0.45 : 0.3 + Math.sin(elapsed * 1.5 + code.charCodeAt(0)) * 0.05;
-        m.glow.scale.set(glowScale, glowScale, 1);
-        
-        if (isStruck) {
-          m.glow.material.color.set("#ff3b30");
-          const pulse = Math.sin(elapsed * 3) * 0.3 + 1;
-          m.ring.scale.set(pulse, pulse, pulse);
-          m.glow.scale.set(0.5 * pulse, 0.5 * pulse, 1);
-        } else {
-          m.glow.material.color.set("#00f3ff");
-          m.ring.scale.set(1, 1, 1);
-        }
-      });
-
-      // Animate bottlenecks
-      scene.children.forEach(child => {
-        if (child.userData?.type === "bottleneck") {
-          const pulse = Math.sin(elapsed * 2) * 0.25 + 1;
-          child.children[0].scale.set(pulse, pulse, pulse);
-        }
-      });
-
       renderer.render(scene, camera);
     };
     animate();
@@ -408,84 +376,70 @@ export default function Globe3D({
       cancelAnimationFrame(frameRef.current);
       window.removeEventListener("resize", onResize);
       container.removeEventListener("mousemove", onMouseMove);
-      container.removeEventListener("click", onClick);
-      if (tooltipEl.parentNode) tooltipEl.parentNode.removeChild(tooltipEl);
+      renderer.domElement.removeEventListener("mousedown", onMouseDown);
+      renderer.domElement.removeEventListener("click", onClick);
+      renderer.domElement.removeEventListener("mousemove", onHover);
+      if (tooltipEl?.parentNode) tooltipEl.parentNode.removeChild(tooltipEl);
       if (renderer.domElement?.parentNode) renderer.domElement.parentNode.removeChild(renderer.domElement);
       renderer.dispose();
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []); // eslint-disable-line
 
-  // Update arcs
+  // Update arcs when routes change
   useEffect(() => {
-    if (!arcsGroupRef.current) return;
-    const group = arcsGroupRef.current;
-    while (group.children.length > 0) {
-      const c = group.children[0];
-      if (c.geometry) c.geometry.dispose();
-      if (c.material) c.material.dispose();
-      group.remove(c);
-    }
+    if (!globeObjRef.current) return;
+    const globe = globeObjRef.current;
 
     let routes = tradeRoutes;
     if (commodityFilter && commodityFilter !== "all") {
       routes = routes.filter(r => r.category === commodityFilter);
     }
 
-    routes.forEach(route => {
-      const fromPos = COUNTRY_POSITIONS[route.from];
-      const toPos = COUNTRY_POSITIONS[route.to];
-      if (!fromPos || !toPos) return;
+    const arcData = routes
+      .filter(r => COUNTRY_POSITIONS[r.from] && COUNTRY_POSITIONS[r.to])
+      .map(r => ({
+        startLat: COUNTRY_POSITIONS[r.from].lat,
+        startLng: COUNTRY_POSITIONS[r.from].lng,
+        endLat: COUNTRY_POSITIONS[r.to].lat,
+        endLng: COUNTRY_POSITIONS[r.to].lng,
+        color: CATEGORY_COLORS[r.category] || ROUTE_TYPE_COLORS[r.type] || "#007aff",
+        isHighlighted: selectedCountry === r.from || selectedCountry === r.to ||
+                       struckCountry === r.from || struckCountry === r.to,
+        stroke: r.type === "air" ? 0.4 : r.type === "sea" ? 0.3 : 0.25,
+      }));
 
-      const arcPoints = generateArcPoints(fromPos, toPos, GLOBE_RADIUS);
-      const points = arcPoints.map(p => new THREE.Vector3(p[0], p[1], p[2]));
-      const geo = new THREE.BufferGeometry().setFromPoints(points);
-      
-      // Use category color or route type color
-      const color = CATEGORY_COLORS[route.category] || ROUTE_COLORS[route.type] || "#007aff";
-      const isHighlighted = selectedCountry === route.from || selectedCountry === route.to ||
-                            struckCountry === route.from || struckCountry === route.to;
-      
-      const mat = new THREE.LineBasicMaterial({
-        color,
-        transparent: true,
-        opacity: isHighlighted ? 0.9 : 0.35,
-      });
-      group.add(new THREE.Line(geo, mat));
+    globe
+      .arcsData(arcData)
+      .arcStartLat("startLat")
+      .arcStartLng("startLng")
+      .arcEndLat("endLat")
+      .arcEndLng("endLng")
+      .arcColor(d => {
+        if (d.isHighlighted) return d.color;
+        // Dim the color by mixing with dark instead of alpha hex
+        const c = parseInt(d.color.slice(1), 16);
+        const r = Math.floor(((c >> 16) & 255) * 0.3);
+        const g = Math.floor(((c >> 8) & 255) * 0.3);
+        const b = Math.floor((c & 255) * 0.3);
+        return `rgb(${r},${g},${b})`;
+      })
+      .arcStroke(d => d.isHighlighted ? 0.8 : d.stroke)
+      .arcAltitudeAutoScale(0.3)
+      .arcDashLength(0.5)
+      .arcDashGap(0.2)
+      .arcDashAnimateTime(2000);
 
-      // Add a brighter glow line for highlighted routes
-      if (isHighlighted) {
-        const glowMat = new THREE.LineBasicMaterial({
-          color,
-          transparent: true,
-          opacity: 0.3,
-        });
-        const glowPts = arcPoints.map(p => {
-          const len = Math.sqrt(p[0]*p[0] + p[1]*p[1] + p[2]*p[2]);
-          const s = (len + 0.01) / len;
-          return new THREE.Vector3(p[0]*s, p[1]*s, p[2]*s);
-        });
-        group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(glowPts), glowMat));
-      }
-    });
   }, [tradeRoutes, commodityFilter, selectedCountry, struckCountry]);
 
-  // Update marker colors
+  // Update polygon colors when selection changes
   useEffect(() => {
-    Object.entries(markersRef.current).forEach(([code, m]) => {
-      const isSelected = selectedCountry === code;
-      const isStruck = struckCountry === code || affectedCountries.includes(code);
-      const color = isStruck ? "#ff3b30" : isSelected ? "#00f3ff" : "#00f3ff";
-      m.dot.material.color.set(color);
-      m.ring.material.color.set(color);
-      if (m.label?.material?.map) {
-        // Recreate label with new color if struck
-        if (isStruck) {
-          m.label.material.opacity = 1;
-        } else {
-          m.label.material.opacity = 0.85;
-        }
-      }
-    });
+    if (!globeObjRef.current) return;
+    // Force polygon re-render by resetting the data
+    const globe = globeObjRef.current;
+    const currentData = globe.polygonsData();
+    if (currentData && currentData.length > 0) {
+      globe.polygonsData([...currentData]);
+    }
   }, [selectedCountry, struckCountry, affectedCountries]);
 
   useEffect(() => {

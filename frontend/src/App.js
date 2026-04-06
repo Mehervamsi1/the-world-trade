@@ -6,15 +6,12 @@ import Globe3D from "@/components/Globe3D";
 import TopBar from "@/components/TopBar";
 import SidePanel from "@/components/SidePanel";
 import SimulationPanel from "@/components/SimulationPanel";
-import AuthModal from "@/components/AuthModal";
 import NewsTicker from "@/components/NewsTicker";
-import WatchlistPanel from "@/components/WatchlistPanel";
 import CountrySearch from "@/components/CountrySearch";
 import { api } from "@/lib/api";
 
 function Dashboard() {
   // State
-  const [user, setUser] = useState(null);
   const [countries, setCountries] = useState([]);
   const [tradeRoutes, setTradeRoutes] = useState([]);
   const [bottlenecks, setBottlenecks] = useState([]);
@@ -25,8 +22,6 @@ function Dashboard() {
   const [simulation, setSimulation] = useState(null);
   const [showSimPanel, setShowSimPanel] = useState(false);
   const [showSidePanel, setShowSidePanel] = useState(false);
-  const [showAuthModal, setShowAuthModal] = useState(false);
-  const [showWatchlist, setShowWatchlist] = useState(false);
   const [timeline, setTimeline] = useState("1month");
   const [commodityFilter, setCommodityFilter] = useState("all");
   const [currency, setCurrency] = useState("USD");
@@ -53,7 +48,6 @@ function Dashboard() {
   // Load initial data
   useEffect(() => {
     loadData();
-    checkAuth();
   }, []);
 
   const loadData = async () => {
@@ -68,18 +62,6 @@ function Dashboard() {
       setBottlenecks(bottlenecksRes.data);
     } catch (e) {
       console.error("Failed to load data:", e);
-    }
-  };
-
-  const checkAuth = async () => {
-    const token = localStorage.getItem("aegis_token");
-    if (token) {
-      try {
-        const res = await api.getMe();
-        setUser(res.data);
-      } catch {
-        localStorage.removeItem("aegis_token");
-      }
     }
   };
 
@@ -118,17 +100,11 @@ function Dashboard() {
         const res = await api.getCountry(code);
         setSelectedCountryData(res.data);
         setShowSidePanel(true);
-        setShowWatchlist(false);
       } catch (e) {
         console.error("Country fetch error:", e);
       }
     }
   }, [isStrikeMode, timeline, commodityFilter]);
-
-  const handleLogout = () => {
-    localStorage.removeItem("aegis_token");
-    setUser(null);
-  };
 
   const handleToggleStrike = () => {
     setIsStrikeMode(!isStrikeMode);
@@ -139,11 +115,6 @@ function Dashboard() {
       setAffectedCountries([]);
     }
     document.body.style.cursor = !isStrikeMode ? "crosshair" : "default";
-  };
-
-  const handleWatchlistClick = () => {
-    setShowWatchlist(!showWatchlist);
-    setShowSidePanel(false);
   };
 
   const currentFxRate = fxRates[currency]?.rate || null;
@@ -173,10 +144,6 @@ function Dashboard() {
         onCommodityChange={setCommodityFilter}
         currency={currency}
         onCurrencyChange={setCurrency}
-        user={user}
-        onAuthClick={() => setShowAuthModal(true)}
-        onLogout={handleLogout}
-        onWatchlistClick={handleWatchlistClick}
         onSearchClick={() => setShowCountrySearch(true)}
       />
 
@@ -187,7 +154,6 @@ function Dashboard() {
         onClose={() => { setShowSidePanel(false); setSelectedCountry(null); }}
         currency={currency}
         fxRate={currentFxRate}
-        user={user}
         tradeRoutes={tradeRoutes}
         timeline={timeline}
       />
@@ -199,20 +165,6 @@ function Dashboard() {
         onClose={() => { setShowSimPanel(false); setStruckCountry(null); setAffectedCountries([]); }}
         currency={currency}
         fxRate={currentFxRate}
-      />
-
-      {/* Auth Modal */}
-      <AuthModal
-        isOpen={showAuthModal}
-        onClose={() => setShowAuthModal(false)}
-        onLogin={setUser}
-      />
-
-      {/* Watchlist Panel */}
-      <WatchlistPanel
-        isOpen={showWatchlist}
-        onClose={() => setShowWatchlist(false)}
-        user={user}
       />
 
       {/* News Ticker */}

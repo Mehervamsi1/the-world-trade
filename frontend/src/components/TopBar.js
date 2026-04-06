@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { Crosshair, Shield, Layers, Clock, DollarSign, Bookmark, LogIn, LogOut, User, ChevronDown, Zap, Droplets, Cpu, Wheat, Fuel, Pill, Car, CircuitBoard, Mountain, Shirt, Search } from "lucide-react";
+import { Crosshair, Shield, Layers, Clock, DollarSign, ChevronDown, Zap, Cpu, Wheat, Fuel, Pill, Car, CircuitBoard, Mountain, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
@@ -34,10 +34,6 @@ export default function TopBar({
   onCommodityChange,
   currency,
   onCurrencyChange,
-  user,
-  onAuthClick,
-  onLogout,
-  onWatchlistClick,
   onSearchClick,
 }) {
   return (
@@ -185,57 +181,7 @@ export default function TopBar({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            {/* Watchlist */}
-            {user && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    data-testid="watchlist-btn"
-                    onClick={onWatchlistClick}
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-white/20 text-gray-300 hover:text-[#ffcc00] hover:border-[#ffcc00]/40 transition-all"
-                    style={{ fontFamily: "Rajdhani" }}
-                  >
-                    <Bookmark className="w-3.5 h-3.5" />
-                    WATCHLIST
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent className="bg-black/90 border-white/10 text-xs">Saved trade routes</TooltipContent>
-              </Tooltip>
-            )}
-
-            {/* Auth */}
-            {user ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button
-                    data-testid="user-menu-btn"
-                    className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-[#00f3ff]/30 text-[#00f3ff] hover:bg-[#00f3ff]/10 transition-all"
-                    style={{ fontFamily: "Rajdhani" }}
-                  >
-                    <User className="w-3.5 h-3.5" />
-                    {user.name || user.email}
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent className="bg-black/95 border-white/10 backdrop-blur-xl">
-                  <DropdownMenuLabel className="text-xs text-gray-500">{user.email}</DropdownMenuLabel>
-                  <DropdownMenuSeparator className="bg-white/10" />
-                  <DropdownMenuItem onClick={onLogout} className="text-xs text-red-400 cursor-pointer hover:bg-red-500/10">
-                    <LogOut className="w-3.5 h-3.5 mr-2" />
-                    Logout
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <button
-                data-testid="login-btn"
-                onClick={onAuthClick}
-                className="flex items-center gap-1.5 px-4 py-1.5 text-xs font-bold uppercase tracking-wider bg-[#00f3ff] text-black hover:bg-white transition-all"
-                style={{ fontFamily: "Rajdhani", boxShadow: "0 0 15px rgba(0,243,255,0.3)" }}
-              >
-                <LogIn className="w-3.5 h-3.5" />
-                LOGIN
-              </button>
-            )}
+            {/* Watchlist - removed login, direct access */}
           </div>
         </div>
 

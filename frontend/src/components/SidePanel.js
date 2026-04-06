@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, TrendingUp, TrendingDown, AlertTriangle, Ship, Plane, Truck, ExternalLink, Bookmark, BookmarkCheck } from "lucide-react";
+import { X, TrendingUp, TrendingDown, AlertTriangle, Ship, Plane, Truck, ExternalLink } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -26,10 +26,9 @@ const SeverityBadge = ({ level }) => {
   );
 };
 
-export default function SidePanel({ country, isOpen, onClose, currency, fxRate, user, tradeRoutes, timeline }) {
+export default function SidePanel({ country, isOpen, onClose, currency, fxRate, tradeRoutes, timeline }) {
   const [news, setNews] = useState(null);
   const [newsLoading, setNewsLoading] = useState(false);
-  const [watchlistAdded, setWatchlistAdded] = useState({});
 
   useEffect(() => {
     if (country && isOpen) {
@@ -56,15 +55,6 @@ export default function SidePanel({ country, isOpen, onClose, currency, fxRate, 
     return `${symbols[currency] || currency}${converted.toFixed(1)}B`;
   };
 
-  const addToWatchlist = async (routeFrom, routeTo, commodity) => {
-    if (!user) return;
-    try {
-      await api.addWatchlist({ name: `${routeFrom} → ${routeTo}`, route_from: routeFrom, route_to: routeTo, commodity });
-      setWatchlistAdded(prev => ({ ...prev, [`${routeFrom}-${routeTo}`]: true }));
-    } catch (e) {
-      console.error("Watchlist error:", e);
-    }
-  };
 
   if (!country) return null;
 
@@ -168,22 +158,7 @@ export default function SidePanel({ country, isOpen, onClose, currency, fxRate, 
                           <div className="text-[10px] text-gray-500">{route.commodity}</div>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-mono text-[#00f3ff]">{convertCurrency(route.volume)}</span>
-                        {user && (
-                          <button
-                            onClick={() => addToWatchlist(route.from, route.to, route.commodity)}
-                            className="opacity-0 group-hover:opacity-100 transition-opacity"
-                            data-testid={`watchlist-add-${i}`}
-                          >
-                            {watchlistAdded[`${route.from}-${route.to}`] ? (
-                              <BookmarkCheck className="w-3.5 h-3.5 text-[#ffcc00]" />
-                            ) : (
-                              <Bookmark className="w-3.5 h-3.5 text-gray-500 hover:text-[#ffcc00]" />
-                            )}
-                          </button>
-                        )}
-                      </div>
+                      <span className="text-xs font-mono text-[#00f3ff]">{convertCurrency(route.volume)}</span>
                     </motion.div>
                   ))}
                   {countryRoutes.length === 0 && (
