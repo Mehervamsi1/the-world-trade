@@ -225,13 +225,17 @@ export default function Globe3D({
     const mouse = new THREE.Vector2();
 
     const getCountryFromIntersection = (intersect) => {
-      // Walk up the hierarchy to find the Group with __data
-      // three-globe stores: parent Group has __globeObjType="polygon" and __data.data = GeoJSON feature
+      // Walk up the hierarchy to find the polygon Group
       let obj = intersect.object;
       while (obj) {
         if (obj.__globeObjType === "polygon" && obj.__data) {
-          const feat = obj.__data.data; // actual GeoJSON feature is in __data.data
+          const feat = obj.__data.data;
           if (feat) {
+            // Skip side-face meshes: only accept the cap mesh (first Mesh child of the Group)
+            const meshChildren = obj.children.filter(c => c.type === "Mesh");
+            if (meshChildren.length > 1 && intersect.object !== meshChildren[0]) {
+              return null; // Side mesh hit — skip to next intersection
+            }
             const ref = countryFeaturesRef.current;
             if (ref) {
               const id = feat.id || feat.properties?.["ISO_A3"];
@@ -258,7 +262,6 @@ export default function Globe3D({
     let mouseDownPos = null;
     const onMouseDown = (e) => { mouseDownPos = { x: e.clientX, y: e.clientY }; };
     const onClick = (e) => {
-      // Ignore drag movements
       if (mouseDownPos && (Math.abs(e.clientX - mouseDownPos.x) > 5 || Math.abs(e.clientY - mouseDownPos.y) > 5)) return;
       const intersects = doRaycast(e);
       for (const intersect of intersects) {
