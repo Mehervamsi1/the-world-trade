@@ -225,29 +225,19 @@ export default function Globe3D({
     const mouse = new THREE.Vector2();
 
     const getCountryFromIntersection = (intersect) => {
-      // Walk up the hierarchy to find the mesh with __data (three-globe stores feature data)
+      // Walk up the hierarchy to find the Group with __data
+      // three-globe stores: parent Group has __globeObjType="polygon" and __data.data = GeoJSON feature
       let obj = intersect.object;
       while (obj) {
-        if (obj.__data) {
-          const feat = obj.__data;
-          const ref = countryFeaturesRef.current;
-          if (ref) {
-            const id = feat.id || feat.properties?.["ISO_A3"];
-            const iso3 = ref.numericToIso3[id] || id;
-            const iso2 = ISO3_TO_2[iso3];
-            return { iso2, iso3, feat };
-          }
-        }
-        if (obj.__globeObjType === "polygon") {
-          // Try getting data from the parent group
-          const parentData = obj.parent?.__data || obj.__data;
-          if (parentData) {
+        if (obj.__globeObjType === "polygon" && obj.__data) {
+          const feat = obj.__data.data; // actual GeoJSON feature is in __data.data
+          if (feat) {
             const ref = countryFeaturesRef.current;
             if (ref) {
-              const id = parentData.id || parentData.properties?.["ISO_A3"];
+              const id = feat.id || feat.properties?.["ISO_A3"];
               const iso3 = ref.numericToIso3[id] || id;
               const iso2 = ISO3_TO_2[iso3];
-              return { iso2, iso3, feat: parentData };
+              return { iso2, iso3, feat };
             }
           }
         }
