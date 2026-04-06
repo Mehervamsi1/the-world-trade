@@ -9,6 +9,7 @@ import SimulationPanel from "@/components/SimulationPanel";
 import AuthModal from "@/components/AuthModal";
 import NewsTicker from "@/components/NewsTicker";
 import WatchlistPanel from "@/components/WatchlistPanel";
+import CountrySearch from "@/components/CountrySearch";
 import { api } from "@/lib/api";
 
 function Dashboard() {
@@ -32,6 +33,22 @@ function Dashboard() {
   const [fxRates, setFxRates] = useState({});
   const [countryVolatility, setCountryVolatility] = useState({});
   const [affectedCountries, setAffectedCountries] = useState([]);
+  const [showCountrySearch, setShowCountrySearch] = useState(false);
+
+  // Keyboard shortcuts
+  useEffect(() => {
+    const handler = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+        e.preventDefault();
+        setShowCountrySearch(prev => !prev);
+      }
+      if (e.key === "Escape") {
+        setShowCountrySearch(false);
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, []);
 
   // Load initial data
   useEffect(() => {
@@ -160,6 +177,7 @@ function Dashboard() {
         onAuthClick={() => setShowAuthModal(true)}
         onLogout={handleLogout}
         onWatchlistClick={handleWatchlistClick}
+        onSearchClick={() => setShowCountrySearch(true)}
       />
 
       {/* Country Side Panel */}
@@ -200,6 +218,14 @@ function Dashboard() {
       {/* News Ticker */}
       <NewsTicker />
 
+      {/* Country Search */}
+      <CountrySearch
+        countries={countries}
+        onSelect={handleCountryClick}
+        isOpen={showCountrySearch}
+        onClose={() => setShowCountrySearch(false)}
+      />
+
       {/* Status indicator */}
       <div className="fixed bottom-10 left-4 z-30 flex items-center gap-2" data-testid="status-indicator">
         <div className="w-1.5 h-1.5 rounded-full bg-green-400 animate-pulse" />
@@ -208,20 +234,38 @@ function Dashboard() {
         </span>
       </div>
 
-      {/* Legend */}
-      <div className="fixed bottom-10 right-4 z-30 flex items-center gap-4" data-testid="route-legend">
-        <div className="flex items-center gap-1.5">
-          <div className="w-4 h-0.5 bg-[#00f3ff]" />
-          <span className="text-[10px] text-gray-500 font-mono">AIR</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-4 h-0.5 bg-[#007aff]" />
-          <span className="text-[10px] text-gray-500 font-mono">SEA</span>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-4 h-0.5 bg-[#ffcc00]" />
-          <span className="text-[10px] text-gray-500 font-mono">ROAD</span>
-        </div>
+      {/* Legend - shows commodity colors when filtered */}
+      <div className="fixed bottom-10 right-4 z-30 flex items-center gap-3 glass-panel px-3 py-1.5" data-testid="route-legend">
+        {commodityFilter === "all" ? (
+          <>
+            <div className="flex items-center gap-1.5">
+              <div className="w-3 h-0.5 bg-[#00f3ff]" />
+              <span className="text-[10px] text-gray-500 font-mono">AIR</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="w-3 h-0.5 bg-[#007aff]" />
+              <span className="text-[10px] text-gray-500 font-mono">SEA</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="w-3 h-0.5 bg-[#ffcc00]" />
+              <span className="text-[10px] text-gray-500 font-mono">ROAD</span>
+            </div>
+          </>
+        ) : (
+          <>
+            {[
+              {id:"oil",c:"#ff6b00",l:"Oil"},{id:"energy",c:"#ff3b30",l:"Gas/LNG"},
+              {id:"semiconductors",c:"#00f3ff",l:"Chips"},{id:"grain",c:"#ffcc00",l:"Grain"},
+              {id:"metals",c:"#007aff",l:"Metals"},{id:"vehicles",c:"#a855f7",l:"Vehicles"},
+              {id:"pharma",c:"#34d399",l:"Pharma"},{id:"tech",c:"#ec4899",l:"Tech"}
+            ].filter(x => x.id === commodityFilter).map(x => (
+              <div key={x.id} className="flex items-center gap-1.5">
+                <div className="w-3 h-3 rounded-full" style={{backgroundColor: x.c}} />
+                <span className="text-[10px] font-mono uppercase" style={{color: x.c}}>{x.l} ROUTES ACTIVE</span>
+              </div>
+            ))}
+          </>
+        )}
       </div>
 
       <Toaster

@@ -1,6 +1,6 @@
 import React from "react";
 import { motion } from "framer-motion";
-import { Crosshair, Shield, Layers, Clock, DollarSign, Bookmark, LogIn, LogOut, User, ChevronDown, Zap, Droplets, Cpu, Wheat, Fuel, Pill, Car, CircuitBoard, Mountain, Shirt } from "lucide-react";
+import { Crosshair, Shield, Layers, Clock, DollarSign, Bookmark, LogIn, LogOut, User, ChevronDown, Zap, Droplets, Cpu, Wheat, Fuel, Pill, Car, CircuitBoard, Mountain, Shirt, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, DropdownMenuSeparator, DropdownMenuLabel } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
@@ -38,6 +38,7 @@ export default function TopBar({
   onAuthClick,
   onLogout,
   onWatchlistClick,
+  onSearchClick,
 }) {
   return (
     <TooltipProvider delayDuration={200}>
@@ -138,8 +139,23 @@ export default function TopBar({
             </div>
           </div>
 
-          {/* Right: Currency + Auth */}
+          {/* Right: Search + Currency + Auth */}
           <div className="flex items-center gap-3">
+            {/* Search */}
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  data-testid="search-btn"
+                  onClick={onSearchClick}
+                  className="flex items-center gap-1.5 px-3 py-1.5 text-xs border border-white/20 text-gray-300 hover:text-[#00f3ff] hover:border-[#00f3ff]/40 transition-all"
+                  style={{ fontFamily: "JetBrains Mono" }}
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span className="text-[10px] text-gray-500">Ctrl+K</span>
+                </button>
+              </TooltipTrigger>
+              <TooltipContent className="bg-black/90 border-white/10 text-xs">Search countries</TooltipContent>
+            </Tooltip>
             {/* Currency */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
